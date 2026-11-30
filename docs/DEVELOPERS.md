@@ -48,9 +48,10 @@ Decky plugin uses Decky's RPC instead.
 | Reusable DSP                      | `src/dsp/`            |
 | Native core and platform adapters | `src/native/`         |
 
-Decky loads root `main.py`, `plugin.json`, and `service.sh`. Keep Decky RPC
-methods in `main.py` and application behavior in `src/ear_tuner/`. WirePlumber
-owns audio routing; `service.sh` manages the native backend lifecycle. See the
+Decky loads root `main.py` and `plugin.json`; the release service script is
+packaged as `bin/service.sh`. Keep Decky RPC methods in `main.py` and
+application behavior in `src/ear_tuner/`. WirePlumber owns audio routing;
+`service.sh` manages the native backend lifecycle. See the
 [architecture guide](ARCHITECTURE.md) for runtime details and the
 [native backend guide](../native/README.md) for DSP, diagnostics, and advanced
 native testing.
