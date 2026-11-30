@@ -1,15 +1,21 @@
 # Ear Tuner
 
-Ear Tuner is a Decky Loader plugin designed to make sounds easier to hear in
-games, voice chat, and media. Choose an audio focus and adjustment strength,
-using the same settings for both ears or tuning each ear separately.
+Ear Tuner makes sounds easier to hear in games, voice chat, and media. Choose an
+audio focus and adjustment strength, using the same settings for both ears or
+tuning each ear separately.
+
+This is the cross-platform source project. It includes shared audio processing,
+the Linux/PipeWire backend, and experimental macOS and Windows desktop hosts.
+The
+[Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin)
+owns the Steam Deck integration and its independently reviewed releases.
 
 **Ear Tuner is intended for use only with stereo headphones.**
 
 Ear Tuner does not use an audiogram or calibrated sound levels. Its profiles are
 user-controlled starting points, not clinical fittings.
 
-## For Steam Deck and Steam Machine users
+## Decky plugin
 
 **There is no downloadable release yet.** When a beta release is available,
 download it from
