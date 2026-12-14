@@ -1,8 +1,10 @@
 # Architecture
 
-Ear Tuner is a Steam Deck Decky Loader plugin with a native PipeWire audio
-runtime. The repository separates reusable audio processing from product
-behavior, host integration, and user interfaces.
+Ear Tuner separates reusable audio processing from application behavior, platform
+audio backends, and user interfaces. This repository contains the shared core,
+Linux/PipeWire backend, and experimental macOS and Windows desktop hosts. The
+separate [Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin)
+owns Steam Deck integration and releases.
 
 ## Source modules
 
@@ -25,8 +27,14 @@ src/native/platform/linux/pipewire/
 src/native/platform/linux/main.cpp
   Linux/PipeWire runtime startup and shutdown.
 
+src/native/platform/macos/
+  Core Audio process tap and output adapter.
+
+src/native/platform/windows/
+  WASAPI audio bridge and desktop runtime.
+
 src/ear_tuner/
-  Python settings validation, application coordination, and external adapters.
+  Python settings validation, application coordination, and platform services.
 
 main.py
   Root Decky entrypoint, Python import setup, lifecycle, and RPC.
@@ -50,10 +58,10 @@ dsp
 ear_tuner_core
   ^
   |
-native platform adapter
+native platform adapter and runtime
   ^
   |
-Decky Python backend and service lifecycle
+Python application coordinator and host lifecycle
 ```
 
 The `src/dsp/` and `src/native/core/` modules must remain independent of
@@ -61,7 +69,7 @@ PipeWire, POSIX sockets, Decky APIs, filesystem state, and plugin persistence.
 Platform adapters compose the portable core with each host's audio and transport
 APIs.
 
-## Runtime flow
+## Linux and Decky runtime flow
 
 1. The Decky UI calls `main.py` through `@decky/api`.
 2. `main.py` persists settings and starts or stops `service.sh`.
@@ -89,6 +97,21 @@ explicit failure message. Frontend writes are ordered so a delayed response
 cannot overwrite a newer change. The desktop preview dispatches all plugin calls
 to one shared event loop, including calls from separate HTTP threads.
 
+## Desktop runtime flows
+
+The experimental desktop hosts serve the browser UI through a Python service
+and apply settings to their native runtime over a loopback control API.
+They do not use the Decky entrypoint or Linux service script.
+
+- **macOS:** a private Core Audio process tap captures audio sent to the default
+  output. The native runtime processes it and plays it through that same
+  output. The desktop service restarts the backend when the default output
+  changes. See [MACOS.md](MACOS.md) for routing and validation.
+- **Windows:** applications play to VB-CABLE; the WASAPI bridge captures its
+  output, processes it, and renders to the selected physical output. The user
+  selects and restores the Windows playback route. See [WINDOWS.md](WINDOWS.md)
+  for routing and validation.
+
 ## Build targets
 
 - `ear_tuner_dsp`: header-only CMake interface target for reusable DSP.
@@ -98,24 +121,18 @@ to one shared event loop, including calls from separate HTTP threads.
 - `ear_tuner_posix_http`: POSIX socket HTTP control transport.
 - `ear_tuner_linux_pipewire`: Linux PipeWire smart-filter adapter.
 - `decky_ear_tuner_backend`: Linux/PipeWire runtime executable.
+- `ear_tuner_macos`: macOS Core Audio runtime executable.
+- `ear_tuner_windows`: Windows WASAPI runtime executable.
 
 The portable DSP/core targets and tests do not require PipeWire. The POSIX HTTP
 transport is separate from the core, and the Linux runtime is only enabled when
-the PipeWire development package is available.
+the PipeWire development package is available. The macOS and Windows runtime
+targets are enabled on their respective platforms.
 
-On macOS, `ear_tuner_macos` composes the same core and POSIX control transport
-with `src/native/platform/macos/`. Its private Core Audio aggregate taps audio
-destined for the current default output and sends processed audio back to that
-endpoint without changing system routing. `ear_tuner.macos_desktop` hosts the
-built browser UI and application coordinator, while `ear_tuner.macos_service`
-owns the native process. The Decky entrypoint and Linux service are not used by
-this desktop host. See [MACOS.md](MACOS.md) for setup, routing boundaries, and
-validation.
+## Decky packaging boundary
 
-## Production boundary
-
-The Decky UI and compiled native runtime ship with the plugin. The reviewed
-release backend is tracked at `native/build/decky_ear_tuner_backend` because the
+The Decky UI and compiled native runtime ship with the plugin. A release backend
+is tracked at `native/build/decky_ear_tuner_backend` because the
 Deckbrew builder does not provide PipeWire development libraries; all other
 native build output remains ignored. The Python application package ships with
 the plugin; frontend source, C++ source, tests, and development tooling do not
@@ -153,11 +170,12 @@ under `native/build-current/` when present and otherwise uses the packaged or
 release executable.
 
 Decky settings travel through public Decky RPC methods, not direct browser
-requests to the native service. The Python coordinator and service script
+requests to the native service. The Linux Python coordinator and service script
 authenticate native requests over a Unix socket in a private per-login runtime
-directory; every native endpoint checks the credential before reading or
-mutating state. See the native guide for credential permissions and
-authenticated diagnostic commands.
+directory. The macOS and Windows desktop hosts currently use an unauthenticated
+loopback native control API instead; do not expose their desktop services to a
+network. See the native guide for Linux credential permissions and authenticated
+diagnostic commands.
 
 See [DEVELOPERS.md](DEVELOPERS.md) for setup and checks, and the
 [native backend guide](../native/README.md) for the control API and DSP details.

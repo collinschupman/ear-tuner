@@ -2,20 +2,24 @@
 
 This guide is for contributors working on Ear Tuner's native audio engine. It
 covers the DSP, PipeWire runtime, diagnostics, and advanced testing. For general
-project setup, start with the [developer guide](../docs/DEVELOPERS.md).
+project setup, start with the [developer guide](../docs/DEVELOPERS.md). The
+[macOS](../docs/MACOS.md) and [Windows](../docs/WINDOWS.md) guides cover their
+experimental native hosts.
 
 Run the commands below from the repository root. Native implementation and tests
 live in `src/native/`, reusable DSP lives in `src/dsp/`, and
 `native/CMakeLists.txt` remains the build entrypoint.
 
-The production Linux backend is a paired PipeWire `pw_stream` smart filter with
-planar left/right audio. PipeWire invokes its DSP callbacks in the graph's
-real-time cycle, and a fixed-size lock-free stereo ring buffer transfers audio
-between the ingress and output streams. Independent zero-lookahead peak limiters
-cap fully focused output at `-1 dBFS`, after output gain, with immediate
-attenuation and a 100 ms release. An ear set to None skips limiting; globally
-disabled processing and None for both ears fade to the dry signal over about 20
-ms. Dry audio still follows the native API's output-gain control.
+Independent zero-lookahead peak limiters cap fully focused output at `-1 dBFS`,
+after output gain, with immediate attenuation and a 100 ms release. An ear set
+to None skips limiting; globally disabled processing and None for both ears
+fade to the dry signal over about 20 ms. Dry audio still follows the native
+API's output-gain control.
+
+The Linux backend is a paired PipeWire `pw_stream` smart filter with planar
+left/right audio. PipeWire invokes its DSP callbacks in the graph's real-time
+cycle, and a fixed-size lock-free stereo ring buffer transfers audio between the
+ingress and output streams.
 
 Both streams leave the sample rate unspecified so PipeWire can negotiate it from
 the graph rather than requesting 48 kHz. DSP uses the negotiated ingress
@@ -119,20 +123,21 @@ Targets:
 - `test_http_server`: POSIX HTTP transport tests.
 - `ear_tuner_linux_pipewire`: Linux PipeWire smart-filter adapter.
 - `test_pipewire_filter`: Linux PipeWire adapter tests.
-- `decky_ear_tuner_backend`: production native DSP and HTTP control server.
+- `decky_ear_tuner_backend`: Linux PipeWire runtime and HTTP control server.
+- `ear_tuner_macos`: macOS Core Audio runtime.
+- `ear_tuner_windows`: Windows WASAPI runtime.
 
-The portable core and tests can be built on non-Linux hosts. PipeWire and the
-runtime executable are enabled only on Linux when PipeWire development files are
-available. The POSIX HTTP transport is isolated from the core so another
-platform can provide its own transport or runtime adapter.
+The portable core and tests can be built on non-Linux hosts. The PipeWire
+runtime is enabled only on Linux when PipeWire development files are available;
+the macOS and Windows runtimes are enabled on their respective platforms.
 
-The tracked submission-feedback executable was cross-built with Zig 0.17.1 for
-`x86_64-linux-gnu.2.34`, using Debian 12 PipeWire 0.3.65 development files. It
-is a stripped PIE with RELRO, immediate binding, and a nonexecutable stack; it
-requires glibc 2.34 or newer. This build includes the LLVM C++ runtime rather
-than linking system libstdc++; see the
-[third-party notices](../docs/THIRD_PARTY_NOTICES.md). Cross-compilation and
-host-side tests do not replace Linux packaging and live SteamOS validation.
+## Linux service and diagnostics
+
+The repository tracks a Linux backend executable for Decky packaging; see the
+[third-party notices](../docs/THIRD_PARTY_NOTICES.md). Verify the executable
+against the intended source and target environment before release.
+Cross-compilation and host-side tests do not replace Linux packaging and live
+SteamOS validation.
 
 Use the repository service script rather than launching the filter alone. The
 script starts the backend without changing the default output. The backend
@@ -153,7 +158,7 @@ bash service.sh status
 bash service.sh stop
 ```
 
-All native endpoints require a per-login bearer credential. `service.sh`
+The Linux native endpoints require a per-login bearer credential. `service.sh`
 provisions it in
 `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ear-tuner/control.token` with mode
 `0600` inside a user-owned `0700` directory. HTTP requests travel over

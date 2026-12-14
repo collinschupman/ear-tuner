@@ -9,9 +9,9 @@ files; GitHub repository permissions control who can push or merge changes.
 
 ## Branches
 
-`main` contains the current beta development code. A passing CI run alone does
-not establish Steam Deck release readiness. Use short-lived branches for changes
-and merge them into `main` through a pull request:
+`main` contains the cross-platform development code. A passing CI run alone
+does not establish real-device release readiness. Use short-lived branches for
+changes and merge them into `main` through a pull request:
 
 - `feature/<short-name>` for new functionality
 - `fix/<short-name>` for bug fixes
@@ -48,11 +48,13 @@ git push -u origin feature/descriptive-name
 The maintainer reviews and merges accepted changes and creates Semantic
 Versioning tags when preparing releases.
 
-## Required checks
+## Checks
 
-Install dependencies as described in the
-[developer guide](../docs/DEVELOPERS.md), then run the checks used by CI before
-requesting review:
+Install dependencies as described in the [developer guide](../docs/DEVELOPERS.md)
+and run the checks relevant to your changes before requesting review. Include
+the commands and results in your pull request, and state what you could not run.
+
+The Linux CI workflow runs the following checks, including Decky packaging:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -64,13 +66,20 @@ pnpm test
 pnpm run package:decky
 ```
 
-`pnpm run package:decky` builds and tests the native backend and requires Linux
-or SteamOS; it cannot complete on macOS. If you cannot run it, say so in your
-pull request. Packaging builds and tests the native target separately, then
-packages the tracked release executable. Validate that executable against the
-source before releasing it. CI also runs RealtimeSanitizer checks for native
-audio callbacks. CodeQL scans C++, JavaScript/TypeScript, and Python on pull
-requests and `main`, and weekly for newly detected issues. GitHub Actions must
+`pnpm run package:decky` requires Linux or SteamOS and PipeWire development
+files; it cannot complete on macOS or Windows. It builds and tests the native
+target separately, then packages the tracked release executable. Validate that
+executable against the source before releasing it.
+
+For native and desktop changes, also use the platform-specific build, test, and
+real-device validation steps in the [native](../native/README.md),
+[macOS](../docs/MACOS.md), and [Windows](../docs/WINDOWS.md) guides. The Windows
+workflow builds and tests the Windows native and desktop components. Automated
+tests do not replace live audio validation.
+
+CI also runs RealtimeSanitizer checks for native audio callbacks. CodeQL scans
+C++, JavaScript/TypeScript, and Python on pull requests and `main`, and weekly
+for newly detected issues. GitHub Actions must
 be pinned to full commit SHAs; Dependabot maintains those pins. Routine minor
 and patch dependency updates are grouped, while major updates remain separate
 for review.
