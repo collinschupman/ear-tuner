@@ -11,8 +11,8 @@ Corepack, and Python 3.10 or newer. Clone the repository and install
 dependencies:
 
 ```bash
-git clone https://github.com/collinschupman/decky-ear-tuner-plugin.git
-cd decky-ear-tuner-plugin
+git clone https://github.com/collinschupman/ear-tuner.git
+cd ear-tuner
 corepack enable
 pnpm install --frozen-lockfile
 python3 -m venv .venv

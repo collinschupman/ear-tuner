@@ -2,8 +2,7 @@
 
 This branch adds a standalone browser UI backed by the same settings,
 application coordinator, control API, and C++ DSP as the Decky plugin. Decky,
-PipeWire, and third-party audio drivers are not required. Windows is not
-implemented by this branch.
+PipeWire, and third-party audio drivers are not required.
 
 ## Prerequisites
 

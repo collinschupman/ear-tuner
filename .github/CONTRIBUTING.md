@@ -24,9 +24,9 @@ Fork the repository on GitHub and clone your fork. Configure the original
 repository as the upstream remote:
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/decky-ear-tuner-plugin.git
-cd decky-ear-tuner-plugin
-git remote add upstream https://github.com/collinschupman/decky-ear-tuner-plugin.git
+git clone https://github.com/YOUR-USERNAME/ear-tuner.git
+cd ear-tuner
+git remote add upstream https://github.com/collinschupman/ear-tuner.git
 ```
 
 Start new work from the latest upstream `main` branch:
@@ -66,9 +66,9 @@ pnpm run package:decky
 
 `pnpm run package:decky` builds and tests the native backend and requires Linux
 or SteamOS; it cannot complete on macOS. If you cannot run it, say so in your
-pull request. Packaging rebuilds the tracked release executable in place, so
-review `git status` and don't include binary changes unless intentionally
-updating the release artifact. CI also runs RealtimeSanitizer checks for native
+pull request. Packaging builds and tests the native target separately, then
+packages the tracked release executable. Validate that executable against the
+source before releasing it. CI also runs RealtimeSanitizer checks for native
 audio callbacks. CodeQL scans C++, JavaScript/TypeScript, and Python on pull
 requests and `main`, and weekly for newly detected issues. GitHub Actions must
 be pinned to full commit SHAs; Dependabot maintains those pins. Routine minor
