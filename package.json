@@ -46,7 +46,7 @@
   },
   "dependencies": {
     "@decky/api": "^1.1.3",
-    "@decky/ui": "^4.12.1",
+    "@decky/ui": "^5.0.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
