@@ -12,9 +12,9 @@ live in `src/native/`, reusable DSP lives in `src/dsp/`, and
 
 Independent zero-lookahead peak limiters cap fully focused output at `-1 dBFS`,
 after output gain, with immediate attenuation and a 100 ms release. An ear set
-to None skips limiting; globally disabled processing and None for both ears
-fade to the dry signal over about 20 ms. Dry audio still follows the native
-API's output-gain control.
+to None skips limiting; globally disabled processing and None for both ears fade
+to the dry signal over about 20 ms. Dry audio still follows the native API's
+output-gain control.
 
 The Linux backend is a paired PipeWire `pw_stream` smart filter with planar
 left/right audio. PipeWire invokes its DSP callbacks in the graph's real-time
@@ -214,7 +214,8 @@ performance guarantee across games, devices, or PipeWire quantum settings.
 
 The control contract is versioned independently from the plugin release. New
 callers use `/api/v1/control`; the original root endpoint remains as a temporary
-compatibility alias. Unknown API versions are rejected.
+compatibility alias. Unknown API versions and malformed or non-finite numeric
+parameters are rejected without applying the request.
 
 The control server accepts fragmented headers within a 4 KiB request limit. Each
 accepted connection has a 500 ms total read/write deadline so an idle client

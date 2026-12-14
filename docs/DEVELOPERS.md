@@ -7,8 +7,8 @@ the target device.
 ## Setup
 
 The frontend needs Node.js supported by `package.json` and pnpm 9.15.9. The
-Python code requires Python 3.10 or newer; the Windows host requires Python
-3.12 or newer. On macOS or Linux, clone the repository and install dependencies:
+Python code requires Python 3.10 or newer; the Windows host requires Python 3.12
+or newer. On macOS or Linux, clone the repository and install dependencies:
 
 ```bash
 git clone https://github.com/collinschupman/ear-tuner.git
@@ -25,9 +25,9 @@ dependencies; see the guides below.
 
 ## Platform development
 
-- **Linux:** the [native guide](../native/README.md) covers the PipeWire backend,
-  builds, diagnostics, and tests. Steam Deck integration and releases are
-  maintained in the separate
+- **Linux:** the [native guide](../native/README.md) covers the PipeWire
+  backend, builds, diagnostics, and tests. Steam Deck integration and releases
+  are maintained in the separate
   [Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin).
 - **macOS:** the experimental [macOS desktop host](MACOS.md) uses Core Audio.
 - **Windows:** the experimental [Windows desktop host](WINDOWS.md) uses WASAPI
@@ -60,12 +60,12 @@ Decky plugin uses Decky's RPC instead.
 
 ## Project map
 
-| Area                              | Source                |
-| --------------------------------- | --------------------- |
-| Shared UI and browser adapters    | `src/frontend/`       |
-| Settings and application behavior | `src/ear_tuner/`      |
-| Reusable DSP                      | `src/dsp/`            |
-| Native core and platform adapters | `src/native/`         |
+| Area                              | Source           |
+| --------------------------------- | ---------------- |
+| Shared UI and browser adapters    | `src/frontend/`  |
+| Settings and application behavior | `src/ear_tuner/` |
+| Reusable DSP                      | `src/dsp/`       |
+| Native core and platform adapters | `src/native/`    |
 
 The [architecture guide](ARCHITECTURE.md) describes the shared core and each
 host. See the [native guide](../native/README.md) for DSP, diagnostics, and
@@ -75,5 +75,5 @@ advanced native testing.
 
 Run the checks relevant to your changes and add regression tests where useful.
 The [contributing guide](../.github/CONTRIBUTING.md) has the setup and canonical
-pre-review checks. The platform guides include their respective audio
-validation procedures.
+pre-review checks. The platform guides include their respective audio validation
+procedures.
