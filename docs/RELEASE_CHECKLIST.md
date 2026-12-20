@@ -25,10 +25,9 @@ before moving the Plugin Database submodule.
 
 - Version: `0.1.0-beta.2`
 - Archive: `release/ear-tuner-0.1.0-beta.2.tar.gz`
-- SHA-256: `6a8aa0ad9e1750def7327f6abb51c2555c159c412cea7851c8fe64c1311ec599`
-- Native dependencies: `libpipewire-0.3`, `libm`, `libc`, and the system ELF
-  loader. The tracked executable includes the LLVM C++ runtime; see
-  `THIRD_PARTY_NOTICES.md`.
+- SHA-256: regenerate for the final candidate.
+- Native dependencies: `libpipewire-0.3`, `libstdc++`, `libgcc_s`, `libm`,
+  `libc`, and the system ELF loader; see `THIRD_PARTY_NOTICES.md`.
 - Known cosmetic limitation: an `ear-tuner` entry may appear in the SteamOS
   audio output selector while the plugin is running.
 
