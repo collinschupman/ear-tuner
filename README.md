@@ -13,8 +13,8 @@ audio backends:
 - **Windows:** experimental desktop host using WASAPI and VB-CABLE.
 
 The desktop hosts are source-built previews and still need real-device audio
-validation. See the [macOS](docs/MACOS.md) and [Windows](docs/WINDOWS.md)
-guides for setup and limitations.
+validation. See the [macOS](docs/MACOS.md) and [Windows](docs/WINDOWS.md) guides
+for setup and limitations.
 
 For Steam Deck installation and releases, see the separate
 [Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin).

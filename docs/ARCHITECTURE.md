@@ -1,9 +1,10 @@
 # Architecture
 
-Ear Tuner separates reusable audio processing from application behavior, platform
-audio backends, and user interfaces. This repository contains the shared core,
-Linux/PipeWire backend, and experimental macOS and Windows desktop hosts. The
-separate [Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin)
+Ear Tuner separates reusable audio processing from application behavior,
+platform audio backends, and user interfaces. This repository contains the
+shared core, Linux/PipeWire backend, and experimental macOS and Windows desktop
+hosts. The separate
+[Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin)
 owns Steam Deck integration and releases.
 
 ## Source modules
@@ -99,14 +100,14 @@ to one shared event loop, including calls from separate HTTP threads.
 
 ## Desktop runtime flows
 
-The experimental desktop hosts serve the browser UI through a Python service
-and apply settings to their native runtime over a loopback control API.
-They do not use the Decky entrypoint or Linux service script.
+The experimental desktop hosts serve the browser UI through a Python service and
+apply settings to their native runtime over a loopback control API. They do not
+use the Decky entrypoint or Linux service script.
 
 - **macOS:** a private Core Audio process tap captures audio sent to the default
-  output. The native runtime processes it and plays it through that same
-  output. The desktop service restarts the backend when the default output
-  changes. See [MACOS.md](MACOS.md) for routing and validation.
+  output. The native runtime processes it and plays it through that same output.
+  The desktop service restarts the backend when the default output changes. See
+  [MACOS.md](MACOS.md) for routing and validation.
 - **Windows:** applications play to VB-CABLE; the WASAPI bridge captures its
   output, processes it, and renders to the selected physical output. The user
   selects and restores the Windows playback route. See [WINDOWS.md](WINDOWS.md)
@@ -132,11 +133,11 @@ targets are enabled on their respective platforms.
 ## Decky packaging boundary
 
 The Decky UI and compiled native runtime ship with the plugin. A release backend
-is tracked at `native/build/decky_ear_tuner_backend` because the
-Deckbrew builder does not provide PipeWire development libraries; all other
-native build output remains ignored. The Python application package ships with
-the plugin; frontend source, C++ source, tests, and development tooling do not
-ship in the production archive.
+is tracked at `native/build/decky_ear_tuner_backend` because the Deckbrew
+builder does not provide PipeWire development libraries; all other native build
+output remains ignored. The Python application package ships with the plugin;
+frontend source, C++ source, tests, and development tooling do not ship in the
+production archive.
 
 A production archive contains:
 
