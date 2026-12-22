@@ -1,7 +1,7 @@
 {
-  "name": "decky-ear-tuner-plugin",
+  "name": "ear-tuner",
   "version": "0.1.0-beta.2",
-  "description": "Independent left and right audio processing profiles for Steam Deck headphones.",
+  "description": "Shared audio processing and desktop hosts for independent left and right headphone profiles.",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,11 +10,11 @@
   "packageManager": "pnpm@9.15.9",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/collinschupman/decky-ear-tuner-plugin.git"
+    "url": "git+https://github.com/collinschupman/ear-tuner.git"
   },
   "keywords": [
-    "decky",
-    "steam-deck",
+    "dsp",
+    "headphones",
     "audio",
     "accessibility",
     "pipewire"
@@ -22,9 +22,9 @@
   "author": "Collin Schupman <collinschupman@gmail.com>",
   "license": "BSD-3-Clause",
   "bugs": {
-    "url": "https://github.com/collinschupman/decky-ear-tuner-plugin/issues"
+    "url": "https://github.com/collinschupman/ear-tuner/issues"
   },
-  "homepage": "https://github.com/collinschupman/decky-ear-tuner-plugin#readme",
+  "homepage": "https://github.com/collinschupman/ear-tuner#readme",
   "scripts": {
     "build:macos": "cmake -S native -B native/build-current -DCMAKE_BUILD_TYPE=Release && cmake --build native/build-current --target ear_tuner_macos && pnpm run typecheck && pnpm run build:web",
     "start:macos": "cd src && PYTHONPATH=. python3 -m ear_tuner.macos_desktop",

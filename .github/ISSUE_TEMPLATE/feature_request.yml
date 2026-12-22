@@ -27,5 +27,5 @@ body:
     attributes:
       label: Anything else?
       description:
-        Optional context that helps explain the idea. Don't include personal or
-        medical details.
+        Mention whether the idea applies to Linux, Windows, macOS, or all
+        platforms. Don't include personal or medical details.

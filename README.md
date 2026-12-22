@@ -1,5 +1,8 @@
 # Ear Tuner
 
+[![CI](https://github.com/collinschupman/ear-tuner/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/collinschupman/ear-tuner/actions/workflows/ci.yml)
+[![Windows desktop](https://github.com/collinschupman/ear-tuner/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/collinschupman/ear-tuner/actions/workflows/windows.yml)
+
 Ear Tuner is a cross-platform audio processing project for making sounds easier
 to hear in games, voice chat, and media. It supports independent left and right
 settings, with focus modes for low frequencies, voices, high frequencies, and

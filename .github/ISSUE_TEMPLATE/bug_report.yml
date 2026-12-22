@@ -8,7 +8,20 @@ body:
     attributes:
       value: |
         Thanks for reporting a problem. Do not include recordings or personal information.
-        For security vulnerabilities, use private reporting instead of a public issue: https://github.com/collinschupman/decky-ear-tuner-plugin/security/advisories/new
+        For security concerns, follow the [private reporting instructions](https://github.com/collinschupman/ear-tuner/blob/main/SECURITY.md) instead.
+        For Decky installation or plugin issues, use the [plugin tracker](https://github.com/collinschupman/decky-ear-tuner-plugin/issues/new?template=bug_report.yml).
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Affected platform
+      multiple: true
+      options:
+        - Linux (including SteamOS)
+        - Windows
+        - macOS
+        - Other
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
@@ -42,9 +55,8 @@ body:
     attributes:
       label: Versions and settings
       description:
-        Include your SteamOS version and update channel, Decky Loader version,
-        Ear Tuner version (shown at the bottom of Ear Tuner Guide), focus mode,
-        strength, and whether Adjust Ears Separately is enabled.
+        Include your OS version, Ear Tuner commit or version, audio backend,
+        focus mode, strength, and whether Adjust Ears Separately is enabled.
       render: text
   - type: textarea
     id: logs
