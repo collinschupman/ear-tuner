@@ -1,10 +1,13 @@
 #include <eacp/Core/Threads/AsyncScope.h>
 #include <eacp/WebView/WebView.h>
 
+#include <charconv>
 #include <iostream>
+#include <string_view>
 
 namespace {
 bool smokeTest = false;
+int port = 5173;
 
 struct Desktop {
     eacp::Graphics::WebView view;
@@ -26,7 +29,7 @@ struct Desktop {
             });
             view.onNavigationFinished = [this](const auto &) { CheckPage(); };
         }
-        view.loadURL("http://127.0.0.1:5173/");
+        view.loadURL("http://127.0.0.1:" + std::to_string(port) + "/");
     }
 
     void CheckPage()
@@ -51,7 +54,23 @@ struct Desktop {
 
 int main(int argc, char **argv)
 {
-    smokeTest = argc == 2 && std::string_view(argv[1]) == "--smoke";
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view argument(argv[i]);
+        if (argument == "--smoke") {
+            smokeTest = true;
+        } else if (argument == "--port" && i + 1 < argc) {
+            const std::string_view value(argv[++i]);
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, port);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || port < 1 || port > 65535) {
+                std::cerr << "Expected a loopback port between 1 and 65535\n";
+                return 1;
+            }
+        } else {
+            std::cerr << "Usage: desktop [--port PORT] [--smoke]\n";
+            return 1;
+        }
+    }
     if (!eacp::Graphics::WebView::isRuntimeAvailable()) {
         std::cerr << "No supported system WebView available\n";
         return 1;

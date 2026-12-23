@@ -1,8 +1,8 @@
 # EACP feasibility experiment
 
-This is a separate CMake project, not a new Ear Tuner dependency. Neither probe
-opens an audio device. The normal build, Decky package, shared C++17 DSP and
-platform hosts are unchanged.
+EACP remains optional. The offline probes do not open an audio device. The macOS
+window launcher below uses the real Core Audio host. The regular browser
+launcher, Decky package and shared C++17 DSP do not require EACP.
 
 ## Reproduce
 
@@ -30,7 +30,28 @@ bounds the entire probe to five seconds. That is not an application shutdown
 deadline: the IPC read and process wait can block. The child exits voluntarily;
 this does not reproduce a hung service.
 
-### Optional desktop window
+### Native macOS window with Core Audio
+
+Follow the [macOS prerequisites and audio safety notes](../../docs/MACOS.md).
+After checking out EACP as above and installing the
+[frontend dependencies](../../docs/DEVELOPERS.md), run:
+
+```sh
+pnpm run build:macos:window
+pnpm run start:macos:window
+```
+
+After building, you can also double-click `Ear Tuner.command` in this folder.
+This is a source prototype, not a signed app bundle. Start with stereo
+headphones at low volume. Allow system audio capture if macOS prompts. The
+launcher restores the existing desktop settings, starts the Core Audio host,
+then opens the window on a dedicated loopback port. Do not run the browser
+launcher alongside it. Use **Stop Audio** to release the tap and **Start Audio**
+to resume. Disabling processing alone keeps dry passthrough. Close the window or
+press Ctrl+C in the launcher to stop the host. If startup fails, check the
+launcher terminal and `~/Library/Logs/Ear Tuner/`.
+
+### Offline WebView test
 
 On macOS, after [frontend setup](../../docs/DEVELOPERS.md), leave port 5173 free
 and run:

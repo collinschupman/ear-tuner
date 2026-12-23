@@ -14,6 +14,11 @@ PipeWire, and third-party audio drivers are not required.
 This is a source-checkout desktop host, not a signed/notarized application or
 installer. Live system-audio validation is required before release.
 
+For the optional
+[native EACP window](../experiments/eacp/README.md#native-macos-window-with-core-audio),
+use its separate build and launch instructions instead of the browser steps
+below. Both use the same audio backend, settings and single-instance lock.
+
 ## Build and launch
 
 Install the project's normal development dependencies, then:

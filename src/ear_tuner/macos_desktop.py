@@ -77,11 +77,14 @@ class MacOSDesktopPlugin:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list-devices", action="store_true")
-    parser.add_argument("--port", type=int, default=5173, help="Local web UI port")
+    parser.add_argument("--port", type=int, help="Local web UI port")
+    parser.add_argument(
+        "--native-window", action="store_true", help="Open the experimental EACP window"
+    )
     arguments = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("This launcher requires macOS")
-    if not 1 <= arguments.port <= 65535:
+    if arguments.port is not None and not 1 <= arguments.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     root = Path(__file__).resolve().parents[2]
     executable = root / "native" / "build-current" / "ear_tuner_macos"
@@ -93,6 +96,12 @@ def main() -> int:
         ).returncode
     if not (root / "dist-web" / "index.html").is_file():
         parser.error("Build the desktop UI first: pnpm run build:web")
+    window_command = ()
+    if arguments.native_window:
+        window = root / "tmp" / "gui" / "desktop"
+        if not window.is_file():
+            parser.error("Build the EACP window first: pnpm run build:macos:window")
+        window_command = (str(window),)
 
     data = Path.home() / "Library" / "Application Support" / "Ear Tuner"
     logs = Path.home() / "Library" / "Logs" / "Ear Tuner"
@@ -124,7 +133,8 @@ def main() -> int:
             run_desktop_server(
                 str(root),
                 lambda: MacOSDesktopPlugin(settings, routing, logger),
-                port=arguments.port,
+                port=arguments.port or (0 if arguments.native_window else 5173),
+                window_command=window_command,
             )
         except (OSError, RuntimeError) as error:
             logger.error("Desktop startup/runtime failed: %s", error)

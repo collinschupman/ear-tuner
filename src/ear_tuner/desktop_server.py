@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import subprocess
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Protocol, runtime_checkable
@@ -31,17 +32,42 @@ def run_desktop_server(
     create_plugin: Callable[[], DesktopPlugin],
     host: str = "127.0.0.1",
     port: int = 5173,
+    *,
+    window_command: tuple[str, ...] = (),
 ) -> None:
     """Serve the standalone UI through the same plugin RPC lifecycle."""
     loop = asyncio.new_event_loop()
     worker = threading.Thread(target=loop.run_forever, name="ear-tuner-api")
     worker.start()
     try:
-        _serve_desktop_server(script_directory, create_plugin, host, port, loop)
+        _serve_desktop_server(
+            script_directory, create_plugin, host, port, loop, window_command
+        )
     finally:
         loop.call_soon_threadsafe(loop.stop)
         worker.join()
         loop.close()
+
+
+def _serve_window(server: ThreadingHTTPServer, command: tuple[str, ...]) -> None:
+    server.timeout = 0.2
+    with subprocess.Popen(
+        [*command, "--port", str(server.server_port)], start_new_session=True
+    ) as window:
+        try:
+            while window.poll() is None:
+                server.handle_request()
+            if window.returncode:
+                raise RuntimeError(
+                    f"Desktop window exited with code {window.returncode}"
+                )
+        finally:
+            if window.poll() is None:
+                window.terminate()
+                try:
+                    window.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    window.kill()
 
 
 def _serve_desktop_server(
@@ -50,6 +76,7 @@ def _serve_desktop_server(
     host: str,
     port: int,
     loop: asyncio.AbstractEventLoop,
+    window_command: tuple[str, ...],
 ) -> None:
     web_root = os.path.join(script_directory, "dist-web")
     plugin = create_plugin()
@@ -147,8 +174,11 @@ def _serve_desktop_server(
         startup.result()
         server = ThreadingHTTPServer((host, port), DesktopHandler)
         server.daemon_threads = False
-        print(f"Ear Tuner desktop UI: http://{host}:{port}/", flush=True)
-        server.serve_forever()
+        print(f"Ear Tuner desktop UI: http://{host}:{server.server_port}/", flush=True)
+        if window_command:
+            _serve_window(server, window_command)
+        else:
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

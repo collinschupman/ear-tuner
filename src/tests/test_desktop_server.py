@@ -3,6 +3,7 @@ import http.client
 import io
 import json
 import socket
+import sys
 import tempfile
 import threading
 import unittest
@@ -274,6 +275,35 @@ class DesktopServerTests(unittest.TestCase):
             finally:
                 client.shutdown(socket.SHUT_WR)
                 client.close()
+
+    def test_window_uses_bound_port_and_closing_it_stops_audio(self):
+        client = """
+import http.client
+import sys
+connection = http.client.HTTPConnection("127.0.0.1", int(sys.argv[-1]), timeout=3)
+connection.request("POST", "/api/ear-tuner", b'{"enabled":true}')
+response = connection.getresponse()
+response.read()
+sys.exit(0 if response.status == 200 else 1)
+"""
+        run_desktop_server(
+            str(self.root),
+            lambda: self.plugin,
+            port=0,
+            window_command=(sys.executable, "-c", client),
+        )
+        self.assertEqual(self.plugin.applied_values, [{"enabled": True}])
+        self.assertTrue(self.plugin.stopped)
+
+    def test_window_failure_stops_audio_and_reports_exit_code(self):
+        with self.assertRaisesRegex(RuntimeError, "window exited with code 7"):
+            run_desktop_server(
+                str(self.root),
+                lambda: self.plugin,
+                port=0,
+                window_command=(sys.executable, "-c", "raise SystemExit(7)"),
+            )
+        self.assertTrue(self.plugin.stopped)
 
     def test_keyboard_interrupt_still_closes_server_and_stops_plugin(self):
         fake_server = Mock()

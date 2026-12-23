@@ -33,6 +33,8 @@
   "scripts": {
     "build:macos": "cmake -S native -B native/build-current -DCMAKE_BUILD_TYPE=Release && cmake --build native/build-current --target ear_tuner_macos && pnpm run typecheck && pnpm run build:web",
     "start:macos": "cd src && PYTHONPATH=. python3 -m ear_tuner.macos_desktop",
+    "build:macos:window": "pnpm run build:macos && cmake -S experiments/eacp -B tmp/gui -DEACP_SOURCE=\"$PWD/tmp/eacp\" -DEACP_BUILD_GRAPHICS=ON -DCMAKE_BUILD_TYPE=Release && cmake --build tmp/gui --target desktop --parallel 4",
+    "start:macos:window": "bash 'experiments/eacp/Ear Tuner.command'",
     "dev": "concurrently --kill-others --names api,ui \"pnpm dev:api\" \"pnpm dev:ui\"",
     "dev:api": "python -c \"import main; main.run_desktop_server(port=8000)\"",
     "dev:ui": "node scripts/dev_ui.mjs",
