@@ -1,0 +1,36 @@
+name: EACP experiment
+on:
+  push:
+    branches: [explore/eacp]
+permissions:
+  contents: read
+jobs:
+  headless:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: eyalamirmusic/eacp
+          ref: fcac71bd390552fcd25fcd82cd09afbdf935d81d
+          path: tmp/eacp
+          persist-credentials: false
+      - name: Configure without graphics
+        run:
+          cmake -S experiments/eacp -B tmp/probe "-DEACP_SOURCE=${{
+          github.workspace }}/tmp/eacp" -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build tmp/probe --config Release --parallel 4
+      - run: ctest --test-dir tmp/probe -C Release --repeat until-fail:50 -V
+      - name: Inspect Linux runtime requirements
+        if: runner.os == 'Linux'
+        run: |
+          wc -c tmp/probe/lifecycle
+          readelf -d tmp/probe/lifecycle | grep NEEDED
+          readelf --version-info tmp/probe/lifecycle | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
