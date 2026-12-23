@@ -22,8 +22,15 @@ jobs:
           ref: fcac71bd390552fcd25fcd82cd09afbdf935d81d
           path: tmp/eacp
           persist-credentials: false
+      - name: Install Linux networking headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
       - name: Configure without graphics
-        run:
+        run: >-
           cmake -S experiments/eacp -B tmp/probe "-DEACP_SOURCE=${{
           github.workspace }}/tmp/eacp" -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build tmp/probe --config Release --parallel 4
