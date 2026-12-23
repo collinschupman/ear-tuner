@@ -26,9 +26,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev
-          echo "CC=clang" >> "$GITHUB_ENV"
-          echo "CXX=clang++" >> "$GITHUB_ENV"
+          sudo apt-get install -y libcurl4-openssl-dev g++-12
+          echo "CC=gcc-12" >> "$GITHUB_ENV"
+          echo "CXX=g++-12" >> "$GITHUB_ENV"
       - name: Configure without graphics
         run: >-
           cmake -S experiments/eacp -B tmp/probe "-DEACP_SOURCE=${{
