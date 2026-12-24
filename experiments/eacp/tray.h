@@ -8,8 +8,10 @@
 #if defined(__APPLE__)
 #import <AppKit/AppKit.h>
 #elif defined(_WIN32)
-#include <commctrl.h>
+#include <eacp/Core/Utils/WinInclude.h>
 #include <eacp/Graphics/Helpers/ImageConversion-Windows.h>
+
+#include <commctrl.h>
 #include <shellapi.h>
 #elif defined(__linux__)
 #include <gtk/gtk.h>
