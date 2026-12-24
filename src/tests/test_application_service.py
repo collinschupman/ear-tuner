@@ -148,6 +148,40 @@ class EarTunerCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.backend.apply_ear_tuner.assert_awaited_once_with(disabled)
         self.service.execute.assert_not_awaited()
 
+    async def test_stale_controller_cannot_undo_a_concurrent_disable(self):
+        stored = focus_settings(enabled=True)
+        self.settings.getSetting.side_effect = lambda key, default: dict(stored)
+        self.settings.setSetting.side_effect = lambda key, value: stored.update(value)
+        first = await self.audio.get_ear_tuner()
+        second = await self.audio.get_ear_tuner()
+        disabled = {**first, "enabled": False}
+
+        async def apply(value):
+            await asyncio.sleep(0)
+            return True
+
+        self.backend.apply_ear_tuner.side_effect = apply
+        results = await asyncio.gather(
+            self.audio.set_ear_tuner({**disabled, "expected": first}),
+            self.audio.set_ear_tuner({**second, "left_level": 3, "expected": second}),
+        )
+
+        self.assertEqual(results, [True, False])
+        self.backend.apply_ear_tuner.assert_awaited_once_with(disabled)
+        self.settings.setSetting.assert_called_once_with("ear_tuner", disabled)
+        self.assertEqual(await self.audio.get_ear_tuner(), disabled)
+
+    async def test_incomplete_precondition_is_not_an_unconditional_update(self):
+        for expected in (None, {}, {"enabled": False}):
+            with self.subTest(expected=expected):
+                self.assertFalse(
+                    await self.audio.set_ear_tuner(
+                        focus_settings(enabled=True, expected=expected)
+                    )
+                )
+        self.backend.apply_ear_tuner.assert_not_awaited()
+        self.settings.setSetting.assert_not_called()
+
     async def test_disabling_without_mode_change_does_not_log_mode_save(self):
         value = focus_settings(enabled=False)
 

@@ -107,8 +107,15 @@ class EarTunerCoordinator:
             return await self._set_ear_tuner(value)
 
     async def _set_ear_tuner(self, value: dict[str, object]) -> bool:
-        normalized = normalize_ear_tuner(value)
+        if not isinstance(value, dict):
+            self._logger.warning("Ear Tuner settings must be an object")
+            return False
         previous = await self.get_ear_tuner()
+        # Compare the whole profile under the same lock as apply and persistence.
+        if "expected" in value and value["expected"] != previous:
+            self._logger.warning("Ear Tuner settings changed; rejecting stale update")
+            return False
+        normalized = normalize_ear_tuner(value)
         mode_changed = (
             normalized["left_mode"] != previous["left_mode"]
             or normalized["right_mode"] != previous["right_mode"]
