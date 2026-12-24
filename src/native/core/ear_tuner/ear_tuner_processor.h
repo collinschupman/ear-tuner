@@ -8,6 +8,9 @@
 #include "dsp/wide_dynamic_range_compressor.h"
 #include "ear_tuner/focus_types.h"
 
+#include <algorithm>
+#include <cmath>
+
 /**
  * Processes stereo samples with independent focus settings for each channel.
  *
@@ -48,19 +51,11 @@ class EarTunerProcessor {
             mOutputGain = mTargetOutputGain;
             mGainInitialized = true;
         }
-        const bool focusEnabled = leftMode != FocusMode::Off || rightMode != FocusMode::Off;
-        SetFocusEnabled(focusEnabled);
-        if (focusEnabled) {
-            mLeftMode = leftMode;
-            mRightMode = rightMode;
-            const auto leftGains = FocusCompressionGains(leftMode, leftLevel, tuning);
-            const auto rightGains = FocusCompressionGains(rightMode, rightLevel, tuning);
-            mLeftCompressor.SetParameters(
-                leftGains, EffectiveCompressionThreshold(leftGains, tuning.mCompressionThreshold));
-            mRightCompressor.SetParameters(
-                rightGains,
-                EffectiveCompressionThreshold(rightGains, tuning.mCompressionThreshold));
-        }
+        mLeftMode = leftMode;
+        mRightMode = rightMode;
+        SetFocusEnabled(leftMode != FocusMode::Off || rightMode != FocusMode::Off);
+        ConfigureFocus(mLeftCompressor, leftMode, leftLevel, tuning);
+        ConfigureFocus(mRightCompressor, rightMode, rightLevel, tuning);
     }
 
     /**
@@ -76,72 +71,72 @@ class EarTunerProcessor {
      * Processes one stereo frame in place.
      *
      * Output gain is smoothed and applied before limiting focused channels.
-     * Off channels skip limiting. The result is blended with the gain-adjusted
-     * original frame.
+     * Each ear fades independently to its gain-adjusted original signal when
+     * switched off. A non-finite sample is treated as silence for that ear.
      *
      * @param input Frame to process; replaced with the output samples.
      */
     void Process(StereoFrame &input)
     {
-        const StereoFrame dry = input;
-        ApplyFocus(input);
-
-        if (mOutputGain < mTargetOutputGain) {
-            mOutputGain = std::min(mTargetOutputGain, mOutputGain + mTransitionRate);
-        } else if (mOutputGain > mTargetOutputGain) {
-            mOutputGain = std::max(mTargetOutputGain, mOutputGain - mTransitionRate);
-        }
-        input.SetChannels(input.Left() * mOutputGain, input.Right() * mOutputGain);
-        ApplyLimiters(input);
-
-        if (mWetMix < mTargetWetMix) {
-            mWetMix = std::min(mTargetWetMix, mWetMix + mTransitionRate);
-        } else if (mWetMix > mTargetWetMix) {
-            mWetMix = std::max(mTargetWetMix, mWetMix - mTransitionRate);
-        }
-        const float dryLeft = dry.Left() * mOutputGain;
-        const float dryRight = dry.Right() * mOutputGain;
-        if (mWetMix < 1.0f) {
-            input.SetChannels(dryLeft + (input.Left() - dryLeft) * mWetMix,
-                              dryRight + (input.Right() - dryRight) * mWetMix);
-        }
+        // Reject non-finite samples before they enter the stateful crossovers or dry path.
+        const float left = std::isfinite(input.Left()) ? input.Left() : 0.0f;
+        const float right = std::isfinite(input.Right()) ? input.Right() : 0.0f;
+        mOutputGain = Ramp(mOutputGain, mTargetOutputGain);
+        const float wetLeft =
+            mLeftOutputLimiter.Process(mLeftCompressor.Process(left) * mOutputGain);
+        const float wetRight =
+            mRightOutputLimiter.Process(mRightCompressor.Process(right) * mOutputGain);
+        input.SetChannels(Mix(left * mOutputGain, wetLeft, mLeftMode, mLeftWetMix),
+                          Mix(right * mOutputGain, wetRight, mRightMode, mRightWetMix));
     }
 
    private:
     static constexpr float kTransitionSeconds = 0.02f;
     static constexpr float kMaximumOutputGain = 1.5f;
 
-    /** Applies the configured compressor to each channel, preserving Off. */
-    void ApplyFocus(StereoFrame &input)
+    using Compressor = FourBandWideDynamicRangeCompressor<FourBandSplitter<OnePoleLowPass>,
+                                                          WideDynamicRangeCompressor>;
+
+    static void ConfigureFocus(Compressor &compressor, FocusMode mode, uint8_t level,
+                               const DspTuning &tuning)
     {
-        const float focusedLeft = mLeftCompressor.Process(input.Left());
-        const float focusedRight = mRightCompressor.Process(input.Right());
-        input.SetChannels(SelectFocusOutput(mLeftMode, input.Left(), focusedLeft),
-                          SelectFocusOutput(mRightMode, input.Right(), focusedRight));
+        // Keep the last wet curve running while this ear fades to dry.
+        if (mode != FocusMode::Off) {
+            const auto gains = FocusCompressionGains(mode, level, tuning);
+            compressor.SetParameters(
+                gains, EffectiveCompressionThreshold(gains, tuning.mCompressionThreshold));
+        }
     }
 
-    /** Keeps limiters warm without altering Off channels. */
-    void ApplyLimiters(StereoFrame &input)
+    float Ramp(float current, float target) const
     {
-        const float limitedLeft = mLeftOutputLimiter.Process(input.Left());
-        const float limitedRight = mRightOutputLimiter.Process(input.Right());
-        input.SetChannels(SelectFocusOutput(mLeftMode, input.Left(), limitedLeft),
-                          SelectFocusOutput(mRightMode, input.Right(), limitedRight));
+        if (current < target) {
+            return std::min(target, current + mTransitionRate);
+        }
+        return std::max(target, current - mTransitionRate);
+    }
+
+    float Mix(float dry, float wet, FocusMode mode, float &mix) const
+    {
+        mix = Ramp(mix, SelectFocusOutput(mode, 0.0f, mTargetWetMix));
+        if (mix == 0.0f) {
+            return dry;
+        }
+        return mix == 1.0f ? wet : dry + (wet - dry) * mix;
     }
 
     FocusMode mLeftMode = FocusMode::Off;
     FocusMode mRightMode = FocusMode::Off;
     float mSampleRate = 0.0f;
-    float mWetMix = 0.0f;
+    float mLeftWetMix = 0.0f;
+    float mRightWetMix = 0.0f;
     float mTargetWetMix = 0.0f;
     float mTransitionRate = 0.0f;
     float mOutputGain = 1.0f;
     float mTargetOutputGain = 1.0f;
     bool mGainInitialized = false;
-    FourBandWideDynamicRangeCompressor<FourBandSplitter<OnePoleLowPass>, WideDynamicRangeCompressor>
-        mLeftCompressor;
-    FourBandWideDynamicRangeCompressor<FourBandSplitter<OnePoleLowPass>, WideDynamicRangeCompressor>
-        mRightCompressor;
+    Compressor mLeftCompressor;
+    Compressor mRightCompressor;
     PeakLimiter mLeftOutputLimiter;
     PeakLimiter mRightOutputLimiter;
 };

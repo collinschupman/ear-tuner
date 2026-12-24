@@ -11,10 +11,11 @@ live in `src/native/`, reusable DSP lives in `src/dsp/`, and
 `native/CMakeLists.txt` remains the build entrypoint.
 
 Independent zero-lookahead peak limiters cap fully focused output at `-1 dBFS`,
-after output gain, with immediate attenuation and a 100 ms release. An ear set
-to None skips limiting; globally disabled processing and None for both ears fade
-to the dry signal over about 20 ms. Dry audio still follows the native API's
-output-gain control.
+after output gain, with immediate attenuation and a 100 ms release. Each ear
+fades independently to or from None over about 20 ms, even if the other ear
+remains active. Global bypass uses the same fades. The dry signal skips limiting
+but still follows the native API's output-gain control. Non-finite input samples
+are replaced with silence on the affected channel before filtering or mixing.
 
 The Linux backend is a paired PipeWire `pw_stream` smart filter with planar
 left/right audio. PipeWire invokes its DSP callbacks in the graph's real-time

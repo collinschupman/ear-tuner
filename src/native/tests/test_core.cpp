@@ -12,6 +12,7 @@
 #include "ear_tuner/focus_types.h"
 #include "http/http_parse.h"
 
+#include <algorithm>
 #include <limits>
 
 using Catch::Approx;
@@ -557,6 +558,76 @@ TEST_CASE("ProcessAudioBlock bypass preserves the original stereo signal")
 
     REQUIRE(outputLeft == inputLeft);
     REQUIRE(outputRight == inputRight);
+}
+
+TEST_CASE("Invalid samples act like silence without muting subsequent audio")
+{
+    EarTunerControlState control;
+    EarTunerProcessor processor;
+    EarTunerProcessor reference;
+    std::array<float, 2048> left, right, expectedLeft, expectedRight;
+    for (bool enabled : {false, true, true, false}) {
+        CAPTURE(enabled);
+        control.mFocusEnabled.store(enabled);
+        left.fill(0.04f);
+        right.fill(-0.06f);
+        left[16] = std::numeric_limits<float>::quiet_NaN();
+        right[1500] = std::numeric_limits<float>::infinity();
+        expectedLeft = left;
+        expectedRight = right;
+        expectedLeft[16] = 0.0f;
+        expectedRight[1500] = 0.0f;
+        ProcessAudioBlock(control, processor, left.data(), right.data(), left.data(), right.data(),
+                          left.size(), kTestSampleRate);
+        ProcessAudioBlock(control, reference, expectedLeft.data(), expectedRight.data(),
+                          expectedLeft.data(), expectedRight.data(), left.size(), kTestSampleRate);
+        CHECK(std::equal(left.begin(), left.end(), expectedLeft.begin()));
+        CHECK(std::equal(right.begin(), right.end(), expectedRight.begin()));
+    }
+}
+
+TEST_CASE("One ear can fade to None and reverse mid-fade without disturbing the other")
+{
+    for (bool leftOff : {false, true}) {
+        CAPTURE(leftOff);
+        EarTunerProcessor processor;
+        const auto active = FocusMode::QuietSounds;
+        const auto configure = [&](bool both) {
+            processor.Configure(both || !leftOff ? active : FocusMode::Off, 2,
+                                both || leftOff ? active : FocusMode::Off, 2, kTestSampleRate);
+        };
+        configure(true);
+        const auto dry = StereoFrame::FromChannels(0.05f, -0.05f);
+        for (int i = 0; i < 4800; ++i) {
+            auto frame = dry;
+            processor.Process(frame);
+        }
+        auto uninterrupted = processor;
+        const auto advance = [&](int frames) {
+            StereoFrame actual, wet;
+            for (int i = 0; i < frames; ++i) {
+                actual = wet = dry;
+                processor.Process(actual);
+                uninterrupted.Process(wet);
+            }
+            REQUIRE((leftOff ? actual.Right() : actual.Left()) ==
+                    (leftOff ? wet.Right() : wet.Left()));
+            const auto ear = [leftOff](StereoFrame frame) {
+                return leftOff ? frame.Left() : frame.Right();
+            };
+            return (ear(actual) - ear(dry)) / (ear(wet) - ear(dry));
+        };
+        configure(false);
+        REQUIRE(advance(1) > 0.99f);
+        REQUIRE(advance(479) == Approx(0.5f).margin(0.001f));
+        configure(true);
+        REQUIRE(advance(1) == Approx(0.5f).margin(0.002f));
+        REQUIRE(advance(480) == Approx(1.0f));
+        configure(false);
+        REQUIRE(advance(1000) == 0.0f);
+        configure(true);
+        REQUIRE(advance(1) < 0.01f);
+    }
 }
 
 TEST_CASE("ProcessAudioBlock fades active modes to None at every supported test rate")
