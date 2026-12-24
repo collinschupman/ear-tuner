@@ -7,7 +7,7 @@ Decky package and shared C++17 DSP do not require EACP.
 ## Download a test build
 
 Sign in to GitHub, open a successful
-[EACP experiment run](https://github.com/collinschupman/ear-tuner/actions/workflows/eacp.yml?query=branch%3Aexplore%2Feacp)
+[EACP experiment run](https://github.com/collinschupman/ear-tuner/actions/workflows/eacp.yml?query=branch%3Afeature%2Farchitecture)
 and download the preview artifact for your OS. Extract the outer ZIP first. The
 inner archive includes Python, the web UI, the EACP window and the native audio
 engine. No source checkout, Node, Python install or build tools are needed.
