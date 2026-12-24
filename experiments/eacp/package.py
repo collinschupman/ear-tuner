@@ -173,5 +173,7 @@ if __name__ == "__main__":
         archive = package(work, stage(work))
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         shutil.copy2(archive, out / archive.name)
-        (out / f"{archive.name}.sha256").write_text(f"{digest}  {archive.name}\n")
+        (out / f"{archive.name}.sha256").write_text(
+            f"{digest}  {archive.name}\n", encoding="ascii", newline="\n"
+        )
         print(f"Verified {archive.name}: {digest}")
