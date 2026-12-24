@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
@@ -27,12 +27,25 @@ jobs:
         with:
           node-version: 22
       - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller==6.16.0
+      - name: Build and package Apple Silicon app
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.2'
+        run: |
+          pnpm run build:macos:window
+          python experiments/eacp/package.py
       - name: Build and exercise Windows WebView2
         if: runner.os == 'Windows'
         run: |
           pnpm run build:windows:window
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node experiments/eacp/smoke.mjs tmp/gui/Release/desktop.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python experiments/eacp/package.py
       - name: Build and exercise Linux WebKitGTK
         if: runner.os == 'Linux'
         run: |
@@ -55,6 +68,23 @@ jobs:
           done
           test -S "$XDG_RUNTIME_DIR/pipewire-0"
           PYTHONPATH=src xvfb-run -a python3 experiments/eacp/linux_smoke.py
+      - name: Package Linux AppImage
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL --retry 3 https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o tmp/appimagetool
+          curl -fsSL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o tmp/runtime-x86_64
+          echo 'e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  tmp/appimagetool' | sha256sum -c -
+          echo '617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  tmp/runtime-x86_64' | sha256sum -c -
+          chmod +x tmp/appimagetool
+          xvfb-run -a python experiments/eacp/package.py
+      - name: Upload verified desktop preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Ear-Tuner-${{ runner.os }}-${{ runner.arch }}-preview
+          path: tmp/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
   headless:
     strategy:
       fail-fast: false

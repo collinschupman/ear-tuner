@@ -2,12 +2,23 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
 from urllib.parse import urlparse
 
 from ear_tuner.settings import EarTunerSettings
+
+
+def desktop_root() -> Path:
+    if not getattr(sys, "frozen", False):
+        return Path(__file__).resolve().parents[2]
+    directory = Path(sys.executable).parent
+    if sys.platform == "darwin":
+        return directory.parent / "Resources"
+    return directory
 
 
 class DesktopPlugin(Protocol):

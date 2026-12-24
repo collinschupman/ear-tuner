@@ -4,6 +4,37 @@ EACP remains optional. The offline probes do not open an audio device. The
 window launchers below use real platform audio. The regular browser launcher,
 Decky package and shared C++17 DSP do not require EACP.
 
+## Download a test build
+
+Sign in to GitHub, open a successful
+[EACP experiment run](https://github.com/collinschupman/ear-tuner/actions/workflows/eacp.yml?query=branch%3Aexplore%2Feacp)
+and download the preview artifact for your OS. Extract the outer ZIP first. The
+inner archive includes Python, the web UI, the EACP window and the native audio
+engine. No source checkout, Node, Python install or build tools are needed.
+Artifacts expire after 14 days. These are test builds, not signed releases.
+
+Use stereo headphones at low volume, with other Ear Tuner instances stopped.
+
+- **macOS 14.2+, Apple Silicon:** extract the inner ZIP in Finder and open Ear
+  Tuner.app. It is ad-hoc signed, not notarized; Gatekeeper may block it. Allow
+  system audio capture if prompted. See [macOS notes](../../docs/MACOS.md).
+- **Windows x64:** install WebView2, the Visual C++ x64 runtime and
+  [VB-CABLE](https://vb-audio.com/Cable/) if needed. Extract the entire inner
+  ZIP, run Ear Tuner.exe and choose CABLE Output and your physical headphones by
+  number. Keep the console open. Switch playback to CABLE Input **after**
+  startup; **restore headphones before closing**. See
+  [routing](../../docs/WINDOWS.md#route-audio).
+- **Linux x86-64:** target Ubuntu 24.04 or equivalent, with PipeWire,
+  WirePlumber, `pactl`, `pw-cli`, WebKitGTK 4.1 and X11/XWayland. Do not run
+  alongside Decky Ear Tuner. Extract with
+  `tar -xzf Ear-Tuner-Linux-x86_64.tar.gz` and run
+  `./Ear-Tuner-x86_64.AppImage`. If FUSE is unavailable, add
+  `--appimage-extract-and-run`. This is not a SteamOS package.
+
+The adjacent SHA-256 file checks the inner archive. The workflow unpacks each
+build and runs `--smoke` against offline settings before upload. This checks
+that the UI renders without capturing audio, not live device routing.
+
 ## Reproduce
 
 From the repository root, use CMake 3.31+, a C++20 compiler and Git. First

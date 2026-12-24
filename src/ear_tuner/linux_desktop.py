@@ -13,7 +13,7 @@ from pathlib import Path
 from ear_tuner.application_service import EarTunerCoordinator
 from ear_tuner.backend_client import BackendClient
 from ear_tuner.control_credentials import control_request, ensure_control_token
-from ear_tuner.desktop_server import run_desktop_server
+from ear_tuner.desktop_server import desktop_root, run_desktop_server
 from ear_tuner.service import AudioRoutingScriptAdapter
 from ear_tuner.settings import SettingsManager
 
@@ -125,7 +125,7 @@ def main() -> int:
         parser.error("This launcher requires Linux")
     import fcntl
 
-    root = Path(__file__).resolve().parents[2]
+    root = desktop_root()
     window = root / "tmp/gui/desktop"
     required = [
         root / "dist-web/index.html",

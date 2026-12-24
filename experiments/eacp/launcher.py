@@ -1,0 +1,112 @@
+"""Entry point for portable desktop test builds."""
+
+import json
+import subprocess
+import sys
+
+from ear_tuner.desktop_server import desktop_root, run_desktop_server
+from ear_tuner.settings import EarTunerSettings, normalize_ear_tuner
+
+if sys.platform == "darwin":
+    from ear_tuner.macos_desktop import main
+elif sys.platform == "win32":
+    from ear_tuner.windows_desktop import main
+else:
+    from ear_tuner.linux_desktop import main
+
+
+class OfflinePreview:
+    requested = False
+
+    async def restore(self) -> None:
+        pass
+
+    async def stop(self) -> bool:
+        return True
+
+    async def get_ear_tuner(self) -> EarTunerSettings:
+        self.requested = True
+        return normalize_ear_tuner({})
+
+    async def set_ear_tuner(self, value: dict[str, object]) -> bool:
+        return False
+
+    async def get_service_status(self) -> dict[str, bool]:
+        return {"backend_running": False, "output_ready": False}
+
+
+def smoke() -> int:
+    root = desktop_root()
+    window = (
+        root
+        / "tmp/gui"
+        / ("Release/desktop.exe" if sys.platform == "win32" else "desktop")
+    )
+    preview = OfflinePreview()
+    run_desktop_server(
+        str(root), lambda: preview, port=0, window_command=(str(window), "--smoke")
+    )
+    if not preview.requested:
+        raise RuntimeError("The packaged UI did not request settings")
+    return 0
+
+
+def choose_windows_devices() -> None:
+    backend = desktop_root() / "native/build-current/bin/Release/ear_tuner_windows.exe"
+    devices = json.loads(
+        subprocess.check_output([str(backend), "--list-devices"], timeout=15)
+    )
+    for option, direction, label in (
+        ("--input", "capture", "VB-CABLE recording endpoint (CABLE Output)"),
+        ("--output", "render", "physical headphones"),
+    ):
+        choices = [
+            device
+            for device in devices
+            if device["direction"] == direction
+            and device["virtual_cable"] == (direction == "capture")
+        ]
+        if not choices:
+            raise RuntimeError(f"No {label} found. Check VB-CABLE and your headphones.")
+        print(f"Select {label}:")
+        for number, device in enumerate(choices, 1):
+            print(f"{number}. {device['name']}")
+        while True:
+            choice = input("Device number: ").strip()
+            if choice in {str(i) for i in range(1, len(choices) + 1)}:
+                sys.argv.extend([option, choices[int(choice) - 1]["uid"]])
+                break
+    print(
+        "After startup, set playback to CABLE Input. Restore headphones BEFORE closing Ear Tuner."
+    )
+
+
+def launch() -> int:
+    if sys.argv[1:] == ["--smoke"]:
+        return smoke()
+    if sys.platform == "win32" and len(sys.argv) == 1:
+        try:
+            choose_windows_devices()
+        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as error:
+            print(error, file=sys.stderr)
+            input("Press Enter to exit.")
+            return 1
+    if sys.platform in ("darwin", "win32"):
+        sys.argv.append("--native-window")
+    result = main()
+    if result and sys.platform == "win32" and sys.stdin.isatty():
+        input("Startup failed. Check the desktop log. Press Enter to exit.")
+    if result and sys.platform == "darwin":
+        subprocess.run(
+            [
+                "/usr/bin/osascript",
+                "-e",
+                'display alert "Ear Tuner could not run" message "Check system audio capture permission and ~/Library/Logs/Ear Tuner/desktop.log."',
+            ],
+            check=True,
+        )
+    return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(launch())

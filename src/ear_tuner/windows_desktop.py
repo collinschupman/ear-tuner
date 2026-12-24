@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ear_tuner.application_service import EarTunerCoordinator
-from ear_tuner.desktop_server import run_desktop_server
+from ear_tuner.desktop_server import desktop_root, run_desktop_server
 from ear_tuner.settings import EarTunerSettings, SettingsManager
 from ear_tuner.windows_service import WindowsAudioService, WindowsBackendClient
 
@@ -102,7 +102,7 @@ def main() -> int:
         parser.error("This launcher requires Windows")
     if arguments.port is not None and not 1 <= arguments.port <= 65535:
         parser.error("--port must be between 1 and 65535")
-    root = Path(__file__).resolve().parents[2]
+    root = desktop_root()
     executable = (
         root / "native" / "build-current" / "bin" / "Release" / "ear_tuner_windows.exe"
     )
