@@ -6,11 +6,16 @@ import os
 class AudioRoutingScriptAdapter:
     """Async adapter for the plugin's service.sh lifecycle commands."""
 
-    def __init__(self, script_directory: str, logger):
+    def __init__(
+        self, script_directory: str, logger, *, probe_timeout: int | None = None
+    ):
         self._service_script = os.path.join(script_directory, "service.sh")
         if not os.path.isfile(self._service_script):
             self._service_script = os.path.join(script_directory, "bin", "service.sh")
         self._logger = logger
+        self._probe_prefix = (
+            ("timeout", "-k", "1", str(probe_timeout)) if probe_timeout else ()
+        )
 
     async def execution_environment(self) -> dict[str, str]:
         return self._base_execution_environment()
@@ -89,6 +94,7 @@ class AudioRoutingScriptAdapter:
     async def check(self, command: str) -> bool:
         try:
             process = await asyncio.create_subprocess_exec(
+                *self._probe_prefix,
                 "bash",
                 self._service_script,
                 command,
@@ -96,8 +102,12 @@ class AudioRoutingScriptAdapter:
                 stderr=asyncio.subprocess.DEVNULL,
                 env=await self.execution_environment(),
             )
-            return await process.wait() == 0
-        except OSError:
+            status = await process.wait()
+            if status == 124:
+                self._logger.warning("Timed out checking %s", command)
+            return status == 0
+        except OSError as error:
+            self._logger.warning("Could not check %s: %s", command, error)
             return False
 
     async def output_ready(self) -> bool:
@@ -106,6 +116,7 @@ class AudioRoutingScriptAdapter:
     async def current_output(self) -> str | None:
         try:
             process = await asyncio.create_subprocess_exec(
+                *self._probe_prefix,
                 "bash",
                 self._service_script,
                 "output-id",
@@ -114,8 +125,11 @@ class AudioRoutingScriptAdapter:
                 env=await self.execution_environment(),
             )
             stdout, _ = await process.communicate()
-        except OSError:
+        except OSError as error:
+            self._logger.warning("Could not query audio output: %s", error)
             return None
+        if process.returncode == 124:
+            self._logger.warning("Timed out querying audio output")
         output_id = stdout.decode(errors="ignore").strip()
         if process.returncode != 0 or not output_id or output_id == "@DEFAULT_SINK@":
             return None

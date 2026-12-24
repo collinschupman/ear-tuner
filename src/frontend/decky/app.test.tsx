@@ -1132,6 +1132,23 @@ describe('Ear Tuner frontend', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('picks up a tray change while the last desktop save acknowledgement is in flight', async () => {
+    const user = await renderApp()
+    const { refreshEarTunerSettings } = await import('./settings')
+    settingsSavePending = true
+    await user.click(screen.getByRole('checkbox', { name: /Enable Ear Tuner/ }))
+    await waitFor(() => expect(completePendingSettingsSave).toBeDefined())
+    await act(async () => {
+      completePendingSettingsSave?.(true)
+      currentSettings = { ...currentSettings, enabled: true }
+      await refreshEarTunerSettings()
+    })
+    expect(await screen.findByText('Enabled')).toBeTruthy()
+    expect(requests.filter(({ init }) => init?.method === 'POST')).toHaveLength(
+      1,
+    )
+  })
+
   it('reloads a competing disable without replaying queued stale edits', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const user = await renderApp()

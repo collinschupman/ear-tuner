@@ -7,8 +7,9 @@ still required; cross-compilation alone does not verify driver behavior.
 
 The optional
 [EACP window](../experiments/eacp/README.md#windows-window-with-wasapi) uses the
-same endpoint selection and audio bridge. Restore normal playback before closing
-it, as closing the native window also stops the bridge.
+same endpoint selection and audio bridge. Restore normal playback before
+quitting. Closing the native window quits by default; **Keep running on close**
+requires a working tray. Use **Quit Ear Tuner** to stop it explicitly.
 
 ## Requirements and build
 
@@ -64,6 +65,22 @@ Input selection requires VB-CABLE's original friendly name. Selecting VB-CABLE
 as the processed output is rejected. Other virtual render devices are not
 identified automatically: choose physical headphones explicitly.
 
+To change headphones, connect the new pair, select **Refresh**, choose it under
+**Headphone output** and press **Switch output**. Expect a brief interruption as
+the bridge reconnects. The VB-CABLE input does not change. If the new route
+cannot start or be saved, Ear Tuner tries to restore the last confirmed pair. A
+disconnected pair is retried, never replaced with speakers or the default
+endpoint. To change the cable input, quit and start manually.
+
+Manual startup records the confirmed IDs in
+`%LOCALAPPDATA%\Ear Tuner\windows-devices.json`, not in the audio profile.
+**Launch at login** in the packaged app reuses exactly that pair without the
+console chooser. If either endpoint is unavailable, the window stays open and
+reports reconnection. A missing or invalid pair requires manual selection. The
+startup entry is `Ear Tuner Preview` under the current user's
+`Software\Microsoft\Windows\CurrentVersion\Run` key. Uncheck the option to
+remove the entry before moving or deleting the app.
+
 Windows privacy settings may need **Microphone access** and **Let desktop apps
 access your microphone** enabled for the virtual recording endpoint. No elevated
 launcher is required.
@@ -101,7 +118,7 @@ launcher is required.
 ```powershell
 ctest --test-dir native/build-current -C Release --output-on-failure --timeout 120
 $env:PYTHONPATH = "src"
-python -m unittest tests.test_windows_service tests.test_windows_desktop tests.test_desktop_server tests.test_application_service tests.test_backend_client -v
+python -m unittest tests.test_windows_service tests.test_windows_desktop tests.test_desktop_server tests.test_desktop_options tests.test_application_service tests.test_backend_client -v
 ```
 
 The Windows CI workflow builds with the Windows SDK and runs native Winsock,
@@ -119,4 +136,7 @@ Before calling this Windows-ready, test on Windows with VB-CABLE and headphones:
   exclusive-device contention.
 - Unplug/replug, sleep/resume, endpoint changes, backend crashes, startup
   failures, Ctrl+C, and a second launcher. Verify no orphan backend remains.
+- Test a switch to another headset, then a failed switch. Sign in without the
+  saved headphones and verify the bridge waits for them. Restart Explorer while
+  hidden and confirm the tray returns or the window reopens.
 - Restore physical playback after exit and confirm normal audio is restored.

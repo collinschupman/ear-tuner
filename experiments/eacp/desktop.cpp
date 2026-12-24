@@ -1,23 +1,58 @@
+#include <Miro/JSON/Json.h>
+#include <eacp/Core/App/Alert.h>
 #include <eacp/Core/Threads/AsyncScope.h>
+#include <eacp/Network/HTTP/HttpAsync.h>
 #include <eacp/WebView/WebView.h>
 
 #include <charconv>
+#include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <string_view>
+
+#include "tray.h"
 
 namespace {
 bool smokeTest = false;
 int port = 5173;
 
+struct MenuState {
+    std::string audio;
+    bool background = false;
+    bool login = false;
+    bool canLogin = false;
+
+    bool operator==(const MenuState &) const = default;
+};
+
 struct Desktop {
+    const std::string base = "http://127.0.0.1:" + std::to_string(port);
     eacp::Graphics::WebView view;
     eacp::Graphics::Window window{view,
-                                  {.title = "Ear Tuner - Preview", .width = 860, .height = 700}};
+                                  {.title = "Ear Tuner - Preview",
+                                   .width = 860,
+                                   .height = 700,
+                                   .hidesOnClose = true,
+                                   .applicationIcon = ear_tuner::TrayImage}};
 
+    std::optional<ear_tuner::DesktopTray> tray;
+    std::string token;
+    MenuState state;
+    bool reachable = false;
+    bool hidden = false;
+    std::string pending;
+    unsigned generation = 0;
     eacp::Threads::AsyncScope scope;
 
     Desktop()
     {
+        window.events.onHidden = [this] { Closed(); };
+        if (const auto *value = std::getenv("EAR_TUNER_WINDOW_TOKEN"); value && *value) {
+            token = value;
+            tray.emplace(window, view, [this] { Show(); });
+            UpdateMenu();
+            Poll();
+        }
         view.onNavigationFailed = [](const auto &error) {
             std::cerr << "Could not load the desktop UI: " << error << '\n';
             eacp::Apps::quit(1);
@@ -29,25 +64,254 @@ struct Desktop {
             });
             view.onNavigationFinished = [this](const auto &) { CheckPage(); };
         }
-        view.loadURL("http://127.0.0.1:" + std::to_string(port) + "/");
+        view.loadURL(base + "/");
+    }
+
+    ~Desktop() { eacp::HTTP::cancelAllAsyncRequests(); }
+
+    void Closed()
+    {
+        if (!tray || !state.background || pending == "background-off" || !tray->Reachable()) {
+            eacp::Apps::quit();
+            return;
+        }
+        hidden = true;
+        view.evaluateJavaScript("window.dispatchEvent(new Event('ear-tuner:hidden'))");
+    }
+
+    void Show()
+    {
+        hidden = false;
+        window.setVisible(true);
+        window.toFront();
+        view.focusContent();
+        RefreshSettings();
+    }
+
+    void RefreshSettings()
+    {
+        view.evaluateJavaScript("window.dispatchEvent(new Event('ear-tuner:settings'))");
+    }
+
+    void Poll()
+    {
+        if (const bool available = tray->Reachable(); available != reachable) {
+            reachable = available;
+            UpdateMenu();
+        }
+        if (hidden && !reachable) {
+            Show();
+        }
+        if (pending.empty()) {
+            Send("status");
+        }
+        scope.callAfter(eacp::Time::MS{2000}, [this] { Poll(); });
+    }
+
+    void Send(const std::string &action)
+    {
+        if (!pending.empty() && pending != "status") {
+            eacp::Apps::showAlert({"Ear Tuner", "Waiting for the previous change to finish."});
+            return;
+        }
+        pending = action;
+        auto request = eacp::HTTP::Request::post(base + "/api/desktop-menu",
+                                                 "{\"action\":\"" + action + "\"}");
+        request.headers["Content-Type"] = "application/json";
+        request.headers["X-Ear-Tuner-Window"] = token;
+        request.timeout = eacp::Time::MS{5000};
+        request.connectTimeout = eacp::Time::MS{1000};
+        request.followRedirects = false;
+        request.maxResponseSize = 2048;
+        // A change may overtake a read, but a late read must not undo its acknowledgement.
+        const auto current = ++generation;
+        eacp::HTTP::asyncRequest(request, [this, current, action](const auto &response) {
+            if (current != generation) {
+                return;
+            }
+            pending.clear();
+            if (response.statusCode == 200) {
+                try {
+                    const auto json = Miro::Json::parse(response.content);
+                    MenuState next{json["audio"].asString(), json["background"].asBool(),
+                                   json["login"].asBool(), json["canLogin"].asBool()};
+                    if (next != state) {
+                        state = std::move(next);
+                        UpdateMenu();
+                    }
+                    if (hidden && !state.background) {
+                        Show();
+                    }
+                    if (action == "enable" || action == "bypass") {
+                        RefreshSettings();
+                    }
+                    return;
+                } catch (const Miro::Json::Error &error) {
+                    std::cerr << "Invalid desktop menu response: " << error.what() << '\n';
+                }
+            }
+            std::cerr << "Desktop command " << action << " failed (" << response.statusCode
+                      << "): " << response.error << '\n';
+            state = {};
+            UpdateMenu();
+            if (hidden) {
+                Show();
+            }
+            if (smokeTest) {
+                eacp::Apps::quit(1);
+            } else if (action != "status") {
+                eacp::Apps::showAlert({"Ear Tuner",
+                                       "Could not confirm the change. Check the "
+                                       "desktop menu and try again.",
+                                       eacp::Apps::AlertIcon::error});
+            }
+        });
+    }
+
+    void UpdateMenu()
+    {
+        using eacp::Graphics::MenuItem;
+        auto menu = eacp::Graphics::Menu{"Ear Tuner"};
+        menu.add(MenuItem::withAction("Show Ear Tuner", [this] { Show(); }));
+        menu.addSeparator();
+        const auto label = [&menu](std::string title) {
+            menu.add(MenuItem::withAction(std::move(title), {}, {}, [] { return false; }));
+        };
+        if (state.audio == "enabled") {
+            label("Processing: On");
+            menu.add(MenuItem::withAction("Bypass processing", [this] { Send("bypass"); }));
+        } else if (state.audio == "bypassed") {
+            label("Processing: Bypassed");
+            menu.add(MenuItem::withAction("Enable processing", [this] { Send("enable"); }));
+        } else if (state.audio == "stopped") {
+            label("Audio stopped");
+        } else if (state.audio == "reconnecting") {
+            label("Reconnecting to audio...");
+        } else {
+            label("Audio status unavailable");
+        }
+        menu.addSeparator();
+        if (!state.audio.empty()) {
+            if (reachable || state.background) {
+                menu.add(MenuItem::withCheckableAction(
+                    "Keep running on close",
+                    [this] { Send(state.background ? "background-off" : "background-on"); },
+                    [this] { return state.background; }));
+            }
+            if (!reachable) {
+                label("No system tray: closing will quit");
+            }
+            if (state.canLogin) {
+                menu.add(MenuItem::withCheckableAction(
+                    "Launch at login", [this] { Send(state.login ? "login-off" : "login-on"); },
+                    [this] { return state.login; }));
+            } else {
+                label("Launch at login requires a packaged app");
+            }
+            menu.addSeparator();
+        }
+        menu.add(MenuItem::withAction(
+            "Quit Ear Tuner", [] { eacp::Apps::quit(); }, eacp::Graphics::commandKey("q")));
+        tray->SetMenu(std::move(menu));
     }
 
     void CheckPage()
     {
-        view.evaluateJavaScript(
+        std::string ready =
             "document.body.innerText.includes('Enable Ear Tuner') && "
-            "document.body.innerText.includes('Adjust Ears Separately') ? 'ready' : 'waiting'",
-            [this](const auto &result, const auto &error) {
+            "document.body.innerText.includes('Adjust Ears Separately')";
+#if defined(__linux__)
+        if (tray) {
+            ready += " && document.body.innerText.includes('Desktop menu')";
+        }
+#endif
+        view.evaluateJavaScript(
+            ready + " ? 'ready' : 'waiting'", [this](const auto &result, const auto &error) {
                 if (!error.empty()) {
                     std::cerr << error << '\n';
                     eacp::Apps::quit(1);
-                } else if (result == "ready") {
+                } else if (result == "ready" && (!tray || !state.audio.empty())) {
                     std::cout << "Ear Tuner controls rendered\n";
+                    if (tray) {
+                        CheckMenu();
+                        return;
+                    }
                     eacp::Apps::quit();
                 } else {
                     scope.callAfter(eacp::Time::MS{100}, [this] { CheckPage(); });
                 }
             });
+    }
+
+    void CloseForSmokeTest()
+    {
+#if defined(__APPLE__)
+        [static_cast<NSWindow *>(window.getHandle()) performClose:nil];
+#elif defined(_WIN32)
+        SendMessageW(static_cast<HWND>(window.getHandle()), WM_CLOSE, 0, 0);
+#else
+        window.setVisible(false);
+        window.events.onHidden();
+#endif
+    }
+
+    void CheckMenu()
+    {
+        if (!state.background || state.login || state.audio != "bypassed") {
+            std::cerr << "Unexpected offline menu state\n";
+            eacp::Apps::quit(1);
+            return;
+        }
+        const bool available = tray->Reachable();
+        if (!available && std::getenv("EAR_TUNER_SMOKE_REQUIRE_TRAY")) {
+            scope.callAfter(eacp::Time::MS{100}, [this] { CheckMenu(); });
+            return;
+        }
+        if (available) {
+            CloseForSmokeTest();
+            if (!hidden || window.isVisible()) {
+                std::cerr << "Could not hide the controls\n";
+                eacp::Apps::quit(1);
+                return;
+            }
+#if defined(__APPLE__)
+            auto *menu = [NSApp.mainMenu itemAtIndex:0].submenu;
+            [menu performActionForItemAtIndex:0];
+#elif defined(_WIN32)
+            const auto hwnd = static_cast<HWND>(window.getHandle());
+            SendMessageW(hwnd, WM_COMMAND, GetMenuItemID(GetSubMenu(GetMenu(hwnd), 0), 0), 0);
+#else
+            tray->ActivateForSmokeTest();
+#endif
+        }
+        CheckReopened(available);
+    }
+
+    void CheckReopened(bool wasHidden)
+    {
+        // X11 confirms the map asynchronously.
+        if (wasHidden && (hidden || !window.isVisible())) {
+            scope.callAfter(eacp::Time::MS{50}, [this] { CheckReopened(true); });
+            return;
+        }
+        if (wasHidden) {
+            std::cout << "Ear Tuner controls hidden and reopened\n";
+        }
+        Send("background-off");
+        CheckClose();
+    }
+
+    void CheckClose()
+    {
+        if (!pending.empty()) {
+            scope.callAfter(eacp::Time::MS{50}, [this] { CheckClose(); });
+            return;
+        }
+        if (state.background) {
+            eacp::Apps::quit(1);
+            return;
+        }
+        CloseForSmokeTest();
     }
 };
 }  // namespace

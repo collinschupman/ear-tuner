@@ -1,9 +1,11 @@
 """Entry point for portable desktop test builds."""
 
-import json
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
+from ear_tuner.desktop_options import DesktopOptions
 from ear_tuner.desktop_server import desktop_root, run_desktop_server
 from ear_tuner.settings import EarTunerSettings, normalize_ear_tuner
 
@@ -34,6 +36,9 @@ class OfflinePreview:
     async def get_service_status(self) -> dict[str, bool]:
         return {"backend_running": False, "output_ready": False}
 
+    async def audio_state(self) -> str:
+        return "bypassed"
+
 
 def smoke() -> int:
     root = desktop_root()
@@ -43,19 +48,31 @@ def smoke() -> int:
         / ("Release/desktop.exe" if sys.platform == "win32" else "desktop")
     )
     preview = OfflinePreview()
-    run_desktop_server(
-        str(root), lambda: preview, port=0, window_command=(str(window), "--smoke")
-    )
+    with tempfile.TemporaryDirectory() as directory:
+        options = DesktopOptions(Path(directory))
+        if getattr(sys, "frozen", False) and options.executable is None:
+            raise RuntimeError("Could not identify the packaged login entry point")
+        options.executable = None
+        options.set_background(True)
+        run_desktop_server(
+            str(root),
+            lambda: preview,
+            port=0,
+            window_command=(str(window), "--smoke"),
+            options=options,
+        )
+        if options.background:
+            raise RuntimeError("The packaged UI did not confirm the menu change")
     if not preview.requested:
         raise RuntimeError("The packaged UI did not request settings")
     return 0
 
 
 def choose_windows_devices() -> None:
+    from ear_tuner.windows_service import list_devices
+
     backend = desktop_root() / "native/build-current/bin/Release/ear_tuner_windows.exe"
-    devices = json.loads(
-        subprocess.check_output([str(backend), "--list-devices"], timeout=15)
-    )
+    devices = list_devices(backend)
     for option, direction, label in (
         ("--input", "capture", "VB-CABLE recording endpoint (CABLE Output)"),
         ("--output", "render", "physical headphones"),

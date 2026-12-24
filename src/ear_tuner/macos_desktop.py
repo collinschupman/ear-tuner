@@ -1,8 +1,6 @@
 """Standalone macOS host for the shared browser UI and application service."""
 
 import argparse
-import asyncio
-import contextlib
 import fcntl
 import logging
 import signal
@@ -10,71 +8,39 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ear_tuner.application_service import EarTunerCoordinator
+from ear_tuner.desktop_audio import DesktopAudioSession
+from ear_tuner.desktop_options import DesktopOptions
 from ear_tuner.desktop_server import desktop_root, run_desktop_server
 from ear_tuner.macos_service import MacOSAudioService, MacOSBackendClient
-from ear_tuner.settings import EarTunerSettings, SettingsManager
+from ear_tuner.settings import SettingsManager
 
 
-class MacOSDesktopPlugin:
+class MacOSDesktopPlugin(DesktopAudioSession):
     def __init__(
         self,
         settings: SettingsManager,
         routing: MacOSAudioService,
         logger: logging.Logger,
+        *,
+        at_login: bool = False,
     ):
-        self._routing = routing
-        self._logger = logger
-        self._coordinator = EarTunerCoordinator(
-            settings, logger, routing, MacOSBackendClient(routing, logger)
+        super().__init__(
+            settings,
+            logger,
+            routing,
+            MacOSBackendClient(routing, logger),
+            at_login=at_login,
+            log_path=routing.log_path,
         )
-        self._monitor: asyncio.Task[None] | None = None
-
-    async def restore(self) -> None:
-        if not await self._coordinator.start():
-            raise RuntimeError(f"Audio startup failed. See {self._routing.log_path}")
-        if not await self._routing.output_ready():
-            raise RuntimeError(f"Settings restore failed. See {self._routing.log_path}")
-        self._monitor = asyncio.create_task(self._monitor_audio())
-        self._monitor.add_done_callback(self._monitor_finished)
-
-    def _monitor_finished(self, task: asyncio.Task[None]) -> None:
-        if not task.cancelled() and (error := task.exception()) is not None:
-            self._logger.error("Audio health monitor failed: %s", error)
-
-    async def _monitor_audio(self) -> None:
-        while True:
-            await asyncio.sleep(2)
-            await self._coordinator.health_check()
-
-    async def stop(self) -> bool:
-        try:
-            if self._monitor:
-                self._monitor.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await self._monitor
-        finally:
-            stopped = await self._coordinator.stop()
-        return stopped
-
-    async def get_ear_tuner(self) -> EarTunerSettings:
-        return await self._coordinator.get_ear_tuner()
-
-    async def set_ear_tuner(self, value: dict[str, object]) -> bool:
-        return await self._coordinator.set_ear_tuner(value)
-
-    async def get_service_status(self) -> dict[str, bool]:
-        return await self._coordinator.get_service_status()
 
     async def set_audio_service(self, running: bool) -> bool:
-        if running:
-            return await self._coordinator.start()
-        return await self._coordinator.stop()
+        return await self.start() if running else await self.stop_audio()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list-devices", action="store_true")
+    parser.add_argument("--login", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, help="Local web UI port")
     parser.add_argument(
         "--native-window", action="store_true", help="Open the experimental EACP window"
@@ -130,9 +96,12 @@ def main() -> int:
         try:
             run_desktop_server(
                 str(root),
-                lambda: MacOSDesktopPlugin(settings, routing, logger),
+                lambda: MacOSDesktopPlugin(
+                    settings, routing, logger, at_login=arguments.login
+                ),
                 port=arguments.port or (0 if arguments.native_window else 5173),
                 window_command=window_command,
+                options=DesktopOptions(data) if arguments.native_window else None,
             )
         except (OSError, RuntimeError) as error:
             logger.error("Desktop startup/runtime failed: %s", error)

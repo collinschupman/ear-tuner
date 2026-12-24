@@ -11,6 +11,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+from ear_tuner.desktop_options import DesktopOptions
 from ear_tuner.desktop_server import run_desktop_server
 
 
@@ -156,6 +157,98 @@ class DesktopServerTests(unittest.TestCase):
         self._start_server()
         self.assertEqual(self._request("GET", "/api/audio-service")[0], 404)
         self.assertEqual(self._request("POST", "/api/audio-service", "{}")[0], 404)
+        self.assertEqual(self._request("GET", "/api/windows-output")[0], 404)
+        self.assertEqual(self._request("POST", "/api/desktop-menu", "{}")[0], 403)
+
+    def test_windows_output_is_explicit_and_does_not_offer_stop_audio(self):
+        self.plugin.audio_state = AsyncMock(return_value="reconnecting")
+        self.plugin.get_outputs = AsyncMock(
+            return_value={"outputs": [], "selected": "usb"}
+        )
+        self.plugin.set_output = AsyncMock(return_value=True)
+        self._start_server()
+        status = json.loads(self._request("GET", "/api/audio-service")[1])
+        self.assertTrue(status["windowsOutput"])
+        self.assertTrue(status["reconnecting"])
+        self.assertEqual(self._request("POST", "/api/audio-service", "{}")[0], 404)
+        self.assertEqual(
+            json.loads(self._request("GET", "/api/windows-output")[1])["selected"],
+            "usb",
+        )
+        headers = {"Content-Type": "application/json"}
+        change = '{"uid":"headphones","expected":"usb"}'
+        self.assertEqual(
+            self._request("POST", "/api/windows-output", change, headers)[0], 403
+        )
+        headers["Origin"] = f"http://{self.host}:{self.port}"
+        self.assertEqual(
+            self._request(
+                "POST", "/api/windows-output", '{"uid":"headphones"}', headers
+            )[0],
+            400,
+        )
+        self.assertEqual(
+            self._request("POST", "/api/windows-output", change, headers)[0], 200
+        )
+        self.plugin.set_output.assert_awaited_once_with("headphones", "usb")
+
+    def test_only_the_current_native_window_can_edit_desktop_options(self):
+        client = """
+import http.client, json, os, sys
+from pathlib import Path
+connection = http.client.HTTPConnection("127.0.0.1", int(sys.argv[-1]), timeout=3)
+connection.request("GET", "/api/ear-tuner")
+connection.getresponse().read()
+def command(action, token, expected=200):
+    headers = {"X-Ear-Tuner-Window": token, "Content-Type": "application/json"}
+    connection.request("POST", "/api/desktop-menu", json.dumps({"action": action}), headers)
+    response = connection.getresponse()
+    body = response.read()
+    assert response.status == expected, (response.status, body)
+    if expected == 200:
+        return json.loads(body)
+previous = Path(sys.argv[1])
+token = os.environ["EAR_TUNER_WINDOW_TOKEN"]
+command("login-on", "", 403)
+if not previous.exists():
+    assert not command("status", token)["background"]
+    assert command("background-on", token)["background"]
+    previous.write_text(token)
+    sys.exit(7)
+command("background-off", previous.read_text(), 403)
+assert command("status", token)["background"]
+assert not command("background-off", token)["background"]
+command("enable", token)
+command("login-on", token, 503)
+"""
+        options = DesktopOptions(self.root)
+        self.plugin.audio_state = AsyncMock(return_value="bypassed")
+        with patch.object(options, "set_login", side_effect=PermissionError) as login:
+            run_desktop_server(
+                str(self.root),
+                lambda: self.plugin,
+                port=0,
+                window_command=(
+                    sys.executable,
+                    "-c",
+                    client,
+                    str(self.root / "previous"),
+                ),
+                options=options,
+            )
+        login.assert_called_once_with(True)
+        self.assertFalse(options.background)
+        self.assertEqual(
+            self.plugin.applied_values,
+            [
+                {
+                    **self.plugin.ear_tuner,
+                    "enabled": True,
+                    "expected": self.plugin.ear_tuner,
+                }
+            ],
+        )
+        self.assertTrue(self.plugin.stopped)
 
     def test_audio_control_validates_commands_and_reports_failures(self):
         commands = []

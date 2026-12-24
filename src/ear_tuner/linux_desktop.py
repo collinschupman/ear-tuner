@@ -10,9 +10,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ear_tuner.application_service import EarTunerCoordinator
 from ear_tuner.backend_client import BackendClient
 from ear_tuner.control_credentials import control_request, ensure_control_token
+from ear_tuner.desktop_audio import DesktopAudioSession
+from ear_tuner.desktop_options import DesktopOptions
 from ear_tuner.desktop_server import desktop_root, run_desktop_server
 from ear_tuner.service import AudioRoutingScriptAdapter
 from ear_tuner.settings import SettingsManager
@@ -28,7 +29,7 @@ class LinuxAudioService(BackendClient):
         self.executable = root / "native/build-current/decky_ear_tuner_backend"
         self.runtime = runtime
         self.token = ensure_control_token(runtime)
-        self.output = AudioRoutingScriptAdapter(str(root), logger)
+        self.output = AudioRoutingScriptAdapter(str(root), logger, probe_timeout=3)
         self.child: asyncio.subprocess.Process | None = None
 
     async def _request(self, url: str, timeout: int) -> None:
@@ -85,38 +86,14 @@ class LinuxAudioService(BackendClient):
         return False
 
 
-class LinuxDesktopPlugin(EarTunerCoordinator):
-    _monitor: asyncio.Task[None] | None = None
-
-    async def restore(self) -> None:
-        if not await self.start():
-            raise RuntimeError("Could not start PipeWire with the saved settings")
-        self._monitor = asyncio.create_task(self._monitor_output())
-
-    async def _monitor_output(self) -> None:
-        while True:
-            await asyncio.sleep(2)
-            try:
-                await self.health_check()
-            except OSError:
-                logger.exception("Could not recover PipeWire audio")
-
-    async def stop(self) -> bool:
-        try:
-            if self._monitor:
-                self._monitor.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await self._monitor
-        finally:
-            stopped = await super().stop()
-        return stopped
-
+class LinuxDesktopPlugin(DesktopAudioSession):
     async def set_audio_service(self, running: bool) -> bool:
-        return await self.start() if running else await super().stop()
+        return await self.start() if running else await self.stop_audio()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--login", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--browser", action="store_true", help="Serve the UI without EACP"
     )
@@ -160,9 +137,12 @@ def main() -> int:
             audio = LinuxAudioService(root, Path(directory))
             run_desktop_server(
                 str(root),
-                lambda: LinuxDesktopPlugin(settings, logger, audio, audio),
+                lambda: LinuxDesktopPlugin(
+                    settings, logger, audio, audio, at_login=arguments.login
+                ),
                 port=0,
                 window_command=() if arguments.browser else (str(window),),
+                options=None if arguments.browser else DesktopOptions(config),
             )
     return 0
 

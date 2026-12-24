@@ -110,6 +110,7 @@ let inFlight: Edit | undefined
 let queued: Edit | undefined
 let saveTimer: number | undefined
 let readGeneration = 0
+let refreshPending = false
 let error: string | null = null
 
 function currentSettings(): EarTunerSettings {
@@ -133,11 +134,13 @@ async function readSettings() {
   }
 }
 
-async function refresh() {
+export async function refreshEarTunerSettings() {
   if (inFlight || queued) {
+    refreshPending = true
     publish()
     return
   }
+  refreshPending = false
   const generation = ++readGeneration
   const saved = await readSettings()
   if (generation !== readGeneration) return
@@ -163,7 +166,10 @@ async function flush() {
   const edits = queued
   queued = undefined
   const next = { ...expected, ...edits }
-  if (sameSettings(expected, next)) return
+  if (sameSettings(expected, next)) {
+    if (refreshPending) void refreshEarTunerSettings()
+    return
+  }
   inFlight = edits
   try {
     if (!(await persistence.set({ ...next, expected })))
@@ -193,6 +199,7 @@ async function flush() {
   }
   publish()
   if (queued && saveTimer === undefined) void flush()
+  else if (!queued && refreshPending) void refreshEarTunerSettings()
 }
 
 export function editSettings(change: Edit) {
@@ -215,14 +222,14 @@ export function useEarTunerSettings(visible: boolean) {
   React.useEffect(() => {
     if (!visible) return
     listeners.add(setView)
-    window.addEventListener('focus', refresh)
+    window.addEventListener('focus', refreshEarTunerSettings)
     window.addEventListener('pagehide', flush)
-    void refresh()
+    void refreshEarTunerSettings()
     return () => {
       listeners.delete(setView)
       if (listeners.size) return
       ++readGeneration
-      window.removeEventListener('focus', refresh)
+      window.removeEventListener('focus', refreshEarTunerSettings)
       window.removeEventListener('pagehide', flush)
       void flush()
     }

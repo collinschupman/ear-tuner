@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from ear_tuner.desktop_options import DesktopOptions
 from ear_tuner.windows_desktop import _instance_lock, main
 
 
@@ -125,3 +126,24 @@ class WindowsDesktopTests(unittest.TestCase):
             self.assertEqual(serve.call_args.kwargs["port"], 0)
             (window,) = serve.call_args.kwargs["window_command"]
             self.assertEqual(Path(window).parts[-3:], ("gui", "Release", "desktop.exe"))
+
+    def test_login_uses_only_the_saved_windows_endpoints(self):
+        with (
+            tempfile.TemporaryDirectory() as data,
+            patch.dict(os.environ, {"LOCALAPPDATA": data}),
+            patch("sys.platform", "win32"),
+            patch("sys.argv", ["ear-tuner", "--native-window", "--login"]),
+            patch.object(Path, "is_file", return_value=True),
+            patch("ear_tuner.windows_desktop._instance_lock"),
+            patch("ear_tuner.windows_desktop.logging.FileHandler"),
+            patch("ear_tuner.windows_desktop.logging.basicConfig"),
+            patch("ear_tuner.windows_desktop.WindowsAudioService") as service,
+            patch("ear_tuner.windows_desktop.run_desktop_server") as serve,
+        ):
+            self.assertEqual(main(), 1)
+            service.assert_not_called()
+            serve.assert_not_called()
+            DesktopOptions(Path(data) / "Ear Tuner").save_devices("cable", "usb")
+            self.assertEqual(main(), 0)
+            self.assertEqual(service.call_args.args[1:3], ("cable", "usb"))
+            serve.assert_called_once()

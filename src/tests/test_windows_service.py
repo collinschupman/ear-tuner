@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from ear_tuner import windows_service
+from ear_tuner.desktop_options import DesktopOptions
 from ear_tuner.settings import DEFAULT_EAR_TUNER, SettingsManager
 from ear_tuner.windows_desktop import WindowsDesktopPlugin
 from ear_tuner.windows_service import WindowsAudioService, WindowsBackendClient
@@ -263,27 +264,83 @@ class WindowsServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_desktop_stops_monitor_and_native_process(self):
         plugin = WindowsDesktopPlugin(Mock(), self.service, self.logger)
         with (
-            patch.object(plugin._coordinator, "start", AsyncMock(return_value=True)),
+            patch.object(plugin, "start", AsyncMock(return_value=True)),
             patch.object(self.service, "output_ready", AsyncMock(return_value=True)),
             patch.object(
-                plugin._coordinator, "stop", AsyncMock(return_value=True)
-            ) as stop,
+                self.service, "execute", AsyncMock(return_value=True)
+            ) as execute,
         ):
             await plugin.restore()
             self.assertIsNotNone(plugin._monitor)
             self.assertTrue(await plugin.stop())
         self.assertTrue(plugin._monitor.cancelled())
-        stop.assert_awaited_once()
+        execute.assert_awaited_once_with("stop")
 
     async def test_desktop_reports_audio_failure_during_settings_restore(self):
         plugin = WindowsDesktopPlugin(Mock(), self.service, self.logger)
         with (
-            patch.object(plugin._coordinator, "start", AsyncMock(return_value=True)),
+            patch.object(plugin, "start", AsyncMock(return_value=True)),
             patch.object(self.service, "output_ready", AsyncMock(return_value=False)),
         ):
             with self.assertRaisesRegex(RuntimeError, "Settings restore failed"):
                 await plugin.restore()
         self.assertIsNone(plugin._monitor)
+
+    async def test_output_choices_exclude_capture_cables_and_stale_selections(self):
+        devices = [
+            {
+                "uid": "mic",
+                "name": "Mic",
+                "direction": "capture",
+                "virtual_cable": False,
+            },
+            {
+                "uid": "cable",
+                "name": "Cable",
+                "direction": "render",
+                "virtual_cable": True,
+            },
+            {
+                "uid": "usb",
+                "name": "USB",
+                "direction": "render",
+                "virtual_cable": False,
+            },
+        ]
+        plugin = WindowsDesktopPlugin(Mock(), self.service, self.logger)
+        with (
+            patch("subprocess.check_output", return_value=json.dumps(devices)),
+            patch.object(self.service, "execute") as execute,
+        ):
+            self.assertEqual(
+                await plugin.get_outputs(),
+                {
+                    "selected": "headphones-uid",
+                    "outputs": [{"uid": "usb", "name": "USB"}],
+                },
+            )
+            for uid in ("cable", "mic", "unplugged"):
+                self.assertFalse(await plugin.set_output(uid, "headphones-uid"))
+            self.assertFalse(await plugin.set_output("usb", "stale-id"))
+            execute.assert_not_awaited()
+
+    async def test_failed_switch_and_failed_cleanup_keep_previous_device_pinned(self):
+        settings = Mock()
+        settings.getSetting.return_value = DEFAULT_EAR_TUNER
+        plugin = WindowsDesktopPlugin(settings, self.service, self.logger)
+        with (
+            patch.object(
+                self.service, "outputs", return_value=[{"uid": "usb", "name": "USB"}]
+            ),
+            patch.object(
+                self.service, "execute", side_effect=[True, True, False, False, False]
+            ),
+            patch.object(plugin._backend, "apply_ear_tuner", return_value=False),
+        ):
+            self.assertFalse(await plugin.set_output("usb", "headphones-uid"))
+        self.assertEqual(self.service.output_uid, "headphones-uid")
+        self.assertEqual(await plugin.audio_state(), "reconnecting")
+        settings.setSetting.assert_not_called()
 
 
 class WindowsProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -430,6 +487,35 @@ class WindowsProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.children[0].returncode)
         settings.read()
         self.assertEqual(settings.getSetting("ear_tuner"), saved)
+
+    async def test_switch_saves_confirmed_pair_and_rolls_back_on_write_failure(self):
+        self.assertTrue(await self.service.execute("start"))
+        settings = SettingsManager("settings", str(self.root))
+        settings.setSetting("ear_tuner", DEFAULT_EAR_TUNER | {"enabled": True})
+        options = DesktopOptions(self.root)
+        plugin = WindowsDesktopPlugin(
+            settings, self.service, self.logger, options=options
+        )
+        outputs = [{"uid": "usb", "name": "USB"}, {"uid": "other", "name": "Other"}]
+        with patch.object(self.service, "outputs", return_value=outputs):
+            try:
+                await plugin.restore()
+                self.assertEqual(
+                    options.load_devices(), ("cable-capture-uid", "headphones-uid")
+                )
+                self.assertTrue(await plugin.set_output("usb", "headphones-uid"))
+                self.assertIsNotNone(self.children[0].returncode)
+                self.assertEqual(await self.service.current_output(), "usb")
+                self.assertEqual(options.load_devices(), ("cable-capture-uid", "usb"))
+                with patch.object(options, "save_devices", side_effect=PermissionError):
+                    self.assertFalse(await plugin.set_output("other", "usb"))
+                self.assertEqual(await self.service.current_output(), "usb")
+                self.assertEqual(options.load_devices(), ("cable-capture-uid", "usb"))
+                self.assertEqual(
+                    json.loads(self.record.read_text())["focus_enabled"], ["1"]
+                )
+            finally:
+                await plugin.stop()
 
     async def test_monitor_recovers_real_child_and_reapplies_saved_settings(self):
         self.assertTrue(await self.service.execute("start"))

@@ -22,29 +22,54 @@ Use stereo headphones at low volume, with other Ear Tuner instances stopped.
   [VB-CABLE](https://vb-audio.com/Cable/) if needed. Extract the entire inner
   ZIP, run Ear Tuner.exe and choose CABLE Output and your physical headphones by
   number. Keep the console open. Switch playback to CABLE Input **after**
-  startup; **restore headphones before closing**. See
+  startup; **restore headphones before quitting**. See
   [routing](../../docs/WINDOWS.md#route-audio).
 - **Linux x86-64:** target Ubuntu 24.04 or equivalent, with PipeWire,
-  WirePlumber, `pactl`, `pw-cli`, WebKitGTK 4.1 and X11/XWayland. Do not run
-  alongside Decky Ear Tuner. Extract with
+  WirePlumber, `pactl`, `pw-cli`, GNU `timeout`, GTK 3, WebKitGTK 4.1 and
+  X11/XWayland. Do not run alongside Decky Ear Tuner. Extract with
   `tar -xzf Ear-Tuner-Linux-x86_64.tar.gz` and run
   `./Ear-Tuner-x86_64.AppImage`. If FUSE is unavailable, add
   `--appimage-extract-and-run`. This is not a SteamOS package.
 
 The adjacent SHA-256 file checks the inner archive. The workflow unpacks each
-build and runs `--smoke` against offline settings before upload. This checks
-that the UI renders without capturing audio, not live device routing.
+build and runs `--smoke` against read-only audio settings and temporary desktop
+options before upload. It checks rendering, native menu communication, hiding
+and reopening when available, and closing with background operation off. It does
+not capture audio, test drivers or register a login item.
 
 ## Closing and recovery
 
-Minimize the window to keep listening. Closing it normally stops audio and
-quits. If the window crashes after loading settings, Ear Tuner keeps the same
-audio session and reopens the controls once. If the replacement fails, or a
-window never loads settings within 30 seconds, the host reports the error and
-shuts down. It does not install a background service.
+**Minimize** to keep listening. **Close** quits by default. Open the equalizer
+icon in the macOS menu bar or right-click the tray icon on Windows or Linux. The
+same controls are available in the app menu on Mac and Windows and under
+**Desktop menu** on Linux. The menu shows audio status and offers:
 
-On Windows, if the host stops while playback is routed to CABLE Input, switch
-playback back to your physical headphones. Ear Tuner cannot change that route.
+- **Enable processing** or **Bypass processing** changes the saved power setting
+  without disconnecting the audio route.
+- **Keep running on close** (off by default) makes Close hide the controls and
+  stop the listening sample. Choose **Show Ear Tuner** to reopen the same
+  session. The Dock can also reopen the Mac window. On Linux this requires an
+  XEmbed tray; without one Close quits. Losing tray access on Windows or Linux
+  brings hidden controls back.
+- **Launch at login** (off by default) starts the packaged app with its window
+  visible at the next sign-in. This is independent of Close. Put the app in a
+  stable location first. The option is unavailable for source builds, a
+  translocated Mac app or a Linux executable outside its AppImage. Uncheck it
+  before moving or deleting the app. OS login item settings can block launch.
+- **Quit Ear Tuner** stops the host and releases audio, even when background
+  operation is enabled. No always-running system service is installed.
+
+After sleep or a device interruption the host checks the audio connection and
+reapplies the last confirmed settings. **Stop Audio** on Mac or Linux cancels
+retries until **Start Audio** or a new launch. If a window crashes after loading
+settings, the host keeps audio running and reopens the controls once. If the
+replacement fails, or a window never loads settings within 30 seconds, the host
+reports the error and shuts down.
+
+On Windows, login and reconnect use only the saved VB-CABLE and headphone IDs.
+Use **Refresh** and **Switch output** to change headphones explicitly. If the
+host stops while playback is routed to CABLE Input, switch playback back to
+physical headphones. Ear Tuner cannot change that route.
 
 ## Reproduce
 
@@ -89,8 +114,8 @@ headphones at low volume. Allow system audio capture if macOS prompts. The
 launcher restores the existing desktop settings, starts the Core Audio host,
 then opens the window on a dedicated loopback port. Do not run the browser
 launcher alongside it. Use **Stop Audio** to release the tap and **Start Audio**
-to resume. Disabling processing alone keeps dry passthrough. Close the window or
-press Ctrl+C in the launcher to stop the host. If startup fails, check the
+to resume. Disabling processing alone keeps dry passthrough. Use **Quit Ear
+Tuner** or Ctrl+C in the launcher to stop the host. If startup fails, check the
 launcher terminal and `~/Library/Logs/Ear Tuner/`.
 
 ### Windows window with WASAPI
@@ -106,9 +131,9 @@ pnpm run start:windows:window --input '<CABLE Output UID>' --output '<headphone 
 ```
 
 Follow the [Windows routing steps](../../docs/WINDOWS.md#route-audio). **Restore
-playback to physical headphones before closing the native window.** Unlike a
-browser tab, closing the window stops the bridge. Disabling DSP leaves the
-bridge running. No driver is installed by the launcher.
+playback to physical headphones before quitting.** Closing the native window
+quits unless background operation is enabled and the tray is available.
+Disabling DSP leaves the bridge running. No driver is installed by the launcher.
 
 ### Linux desktop with PipeWire
 
@@ -117,8 +142,9 @@ running. Use the pinned EACP checkout above, Python 3.10+, PipeWire,
 WirePlumber, `pw-cli`, `pactl`, and a working X11 session or XWayland. The audio
 process is native Linux; WebKitGTK uses X11, not pure Wayland. For Ubuntu 24.04
 see the [CI package list](../../.github/workflows/eacp.yml) for development
-headers. Use CMake 3.31 or newer, not Ubuntu 24.04's stock 3.28. With headphones
-connected at low volume, run:
+headers. CI uses `stalonetray` under Xvfb to test hiding and reopening the
+window; it is not a runtime requirement. Use CMake 3.31 or newer, not Ubuntu
+24.04's stock 3.28. With headphones connected at low volume, run:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -129,8 +155,10 @@ pnpm run start:linux:window
 The host starts its own PipeWire child and uses a private runtime directory for
 the control socket. It does not install a system service. Settings live in
 `$XDG_CONFIG_HOME/ear-tuner` (default `~/.config/ear-tuner`). Try **Stop Audio**
-and **Start Audio**, switch outputs and confirm normal playback after closing.
-Do not run the Decky installer or toggle the Decky plugin during this test.
+and **Start Audio**, switch outputs and confirm normal playback after quitting.
+Check that closing without a tray quits and that losing the tray while hidden
+reopens the controls. Test logout/login with and without launch at login. Do not
+run the Decky installer or toggle the Decky plugin during this test.
 
 Without WebKitGTK or XWayland, build only `decky_ear_tuner_backend` and
 `pnpm run build:web`, then run `pnpm run start:linux:window --browser`. Open the

@@ -121,20 +121,40 @@ uninstall prevent later health polls from restarting the service.
 ## Desktop runtime flows
 
 The experimental desktop hosts serve the browser UI through a Python service.
-They own their native audio processes and do not use the Decky entrypoint or
-Linux service script.
+They own their native audio processes and do not use the Decky entrypoint. Linux
+reuses only the service script's output probes, with a timeout.
 
 Desktop startup applies the saved profile without changing it if startup fails.
 After a backend restart, a failed settings apply is retried on the next health
 check without restarting a healthy backend. A confirmed edit, including Disable,
-supersedes the retry.
+supersedes the retry. The [desktop monitor](../src/ear_tuner/desktop_audio.py)
+checks every two seconds. A gap of five seconds or more across that sleep
+triggers revalidation and a fresh settings apply without replacing a healthy
+route. Losing and regaining a known output also triggers recovery, even when the
+ID is unchanged. A login launch can wait visibly for unavailable devices; manual
+startup still reports a failure.
 
 In native window mode, a successful settings read marks the window ready. A
 nonzero exit after that point allows one replacement window on the same server
-and audio session. Each window has 30 seconds to load settings. Normal close,
-startup failure, timeout, or a second failure shuts down the host. Offline smoke
-tests never retry. Closing a browser tab does not stop a standalone browser
-server.
+and audio session. Each window has 30 seconds to load settings. Close quits
+unless the user opted into background operation and has a way back to the
+window. Quit, startup failure, timeout, or a second failure shuts down the host.
+Offline smoke tests never retry. Closing a browser tab does not stop a
+standalone browser server.
+
+The native [menu](../experiments/eacp/desktop.cpp) sends bounded, asynchronous
+requests to the host. Only the current window receives the per-launch menu
+token. The web page cannot register login items; the Linux page can request a
+native menu, not select a command. Menu power changes use the same guarded
+profile updates as the UI. A status or tray failure reopens hidden controls. On
+Mac the Dock and application menu provide a second route back.
+
+[Desktop options](../src/ear_tuner/desktop_options.py) are separate from the
+six-field profile. Close-to-background and launch at login are independent and
+default off. Login registers the packaged host with `--login`, never the WebView
+child: a per-user, run-once-at-load LaunchAgent on macOS, a current-user Run
+entry on Windows, or XDG autostart using the original AppImage on Linux. These
+are not restart-on-exit services.
 
 - **Linux:** the desktop host owns a PipeWire filter with a private control
   socket. See the
@@ -145,8 +165,10 @@ server.
   [MACOS.md](MACOS.md) for routing and validation.
 - **Windows:** applications play to VB-CABLE; the WASAPI bridge captures its
   output, processes it, and renders to the selected physical output. The user
-  selects and restores the Windows playback route. See [WINDOWS.md](WINDOWS.md)
-  for routing and validation.
+  selects and restores the Windows playback route. An output switch checks the
+  previous selection under the lifecycle lock and commits the new pair only
+  after successful audio startup and settings apply. Failure restores the last
+  confirmed target. See [WINDOWS.md](WINDOWS.md) for routing and validation.
 
 ## Build targets
 

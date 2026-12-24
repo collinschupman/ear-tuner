@@ -63,10 +63,10 @@ sample rate.
 
 When the macOS default output changes, the backend exits and the desktop health
 monitor restarts it against the new endpoint. Disconnecting the output, changing
-its sample rate, losing callbacks, or denying capture permission causes an
-explicit startup/runtime failure; the service does not silently switch to
-another output. Stop with Ctrl+C. The private tap and aggregate are removed, and
-normal audio resumes through the same macOS output.
+its sample rate or losing callbacks can interrupt the tap. The desktop host
+retries the current macOS default and restores the saved profile. It never
+changes the system default. Stop with Ctrl+C or **Quit Ear Tuner**. The private
+tap and aggregate are removed, and normal audio resumes.
 
 - Disable in the UI for dry passthrough while the backend remains running.
 - Use **Stop Audio** in the desktop UI to stop the backend and release the
@@ -76,6 +76,11 @@ normal audio resumes through the same macOS output.
   change that app's output route back to the default output.
 - Only one desktop instance per user is allowed. Startup checks that native
   diagnostics match its child PID and random session before applying settings.
+- In the native window, **Keep running on close** is off by default. When on,
+  use the menu bar equalizer or Dock to reopen the controls. **Launch at login**
+  is a separate opt-in for a packaged app in a stable location. It adds
+  `~/Library/LaunchAgents/com.collinschupman.EarTuner.preview.login.plist`
+  without `KeepAlive`; uncheck it to remove the entry.
 
 Settings are stored in `~/Library/Application Support/Ear Tuner/settings.json`.
 Logs are in `~/Library/Logs/Ear Tuner/desktop.log` and `native.log`. Missing
@@ -118,5 +123,7 @@ Select that same compiler for both `CMAKE_CXX_COMPILER` and
 For real-device acceptance, test the listening sample and another application,
 per-ear settings, dry passthrough, extended playback without dropouts, default
 output changes, device disconnect/reconnect, permission denial, duplicate
-launches, and Ctrl+C/SIGTERM cleanup. Confirm that no private aggregate remains
-and that normal output resumes when Ear Tuner stops.
+launches, and Ctrl+C/SIGTERM cleanup. Sleep and wake while playing and while
+explicitly stopped. Test menu bypass, close/reopen, Quit and both login settings
+across sign-in. Confirm that no private aggregate remains and that normal output
+resumes when Ear Tuner stops.

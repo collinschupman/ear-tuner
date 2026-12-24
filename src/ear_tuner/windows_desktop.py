@@ -1,7 +1,6 @@
 """Standalone Windows host for the shared browser UI and application service."""
 
 import argparse
-import asyncio
 import contextlib
 import logging
 import os
@@ -11,61 +10,74 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from ear_tuner.application_service import EarTunerCoordinator
+from ear_tuner.desktop_audio import DesktopAudioSession
+from ear_tuner.desktop_options import DesktopOptions
 from ear_tuner.desktop_server import desktop_root, run_desktop_server
-from ear_tuner.settings import EarTunerSettings, SettingsManager
+from ear_tuner.settings import SettingsManager
 from ear_tuner.windows_service import WindowsAudioService, WindowsBackendClient
 
 
-class WindowsDesktopPlugin:
+class WindowsDesktopPlugin(DesktopAudioSession):
     def __init__(
         self,
         settings: SettingsManager,
         routing: WindowsAudioService,
         logger: logging.Logger,
+        *,
+        options: DesktopOptions | None = None,
+        at_login: bool = False,
     ):
-        self._routing = routing
-        self._logger = logger
-        self._coordinator = EarTunerCoordinator(
-            settings, logger, routing, WindowsBackendClient(routing, logger)
+        super().__init__(
+            settings,
+            logger,
+            routing,
+            WindowsBackendClient(routing, logger),
+            at_login=at_login,
+            log_path=routing.log_path,
         )
-        self._monitor: asyncio.Task[None] | None = None
+        self._routing = routing
+        self._options = options
 
     async def restore(self) -> None:
-        if not await self._coordinator.start():
-            raise RuntimeError(f"Audio startup failed. See {self._routing.log_path}")
-        if not await self._routing.output_ready():
-            raise RuntimeError(f"Settings restore failed. See {self._routing.log_path}")
-        self._monitor = asyncio.create_task(self._monitor_audio())
-        self._monitor.add_done_callback(self._monitor_finished)
+        await super().restore()
+        if self._options and not self._at_login:
+            self._options.save_devices(
+                self._routing.input_uid, self._routing.output_uid
+            )
 
-    def _monitor_finished(self, task: asyncio.Task[None]) -> None:
-        if not task.cancelled() and (error := task.exception()) is not None:
-            self._logger.error("Audio health monitor failed: %s", error)
+    async def get_outputs(self) -> dict[str, object]:
+        outputs = await self._routing.outputs()
+        async with self._lifecycle_lock:
+            return {"outputs": outputs, "selected": self._routing.output_uid}
 
-    async def _monitor_audio(self) -> None:
-        while True:
-            await asyncio.sleep(2)
-            await self._coordinator.health_check()
-
-    async def stop(self) -> bool:
-        try:
-            if self._monitor:
-                self._monitor.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await self._monitor
-        finally:
-            stopped = await self._coordinator.stop()
-        return stopped
-
-    async def get_ear_tuner(self) -> EarTunerSettings:
-        return await self._coordinator.get_ear_tuner()
-
-    async def set_ear_tuner(self, value: dict[str, object]) -> bool:
-        return await self._coordinator.set_ear_tuner(value)
-
-    async def get_service_status(self) -> dict[str, bool]:
-        return await self._coordinator.get_service_status()
+    async def set_output(self, uid: str, expected: str) -> bool:
+        if not any(device["uid"] == uid for device in await self._routing.outputs()):
+            self._logger.warning("Selected Windows output is no longer available")
+            return False
+        async with self._lifecycle_lock:
+            if self._stopped or self._routing.output_uid != expected:
+                self._logger.warning("Rejected stale Windows output change")
+                return False
+            if uid == expected:
+                return True
+            if not await self._routing.execute("stop"):
+                self._logger.warning("Could not stop the current Windows bridge")
+                return False
+            self._routing.output_uid = uid
+            try:
+                if await self._start() and await self._routing.output_ready():
+                    if self._options:
+                        self._options.save_devices(self._routing.input_uid, uid)
+                    return True
+            except OSError as error:
+                self._logger.warning("Could not switch Windows output: %s", error)
+            self._logger.warning("Restoring previous Windows output")
+            # Keep the last confirmed target even if the rejected child won't exit.
+            self._routing.output_uid = expected
+            self._reapply_pending = True
+            if not await self._routing.execute("stop") or not await self._start():
+                self._logger.warning("Previous Windows output unavailable; will retry")
+            return False
 
 
 @contextlib.contextmanager
@@ -89,6 +101,7 @@ def _instance_lock(path: Path) -> Iterator[None]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list-devices", action="store_true")
+    parser.add_argument("--login", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--input", help="VB-CABLE recording endpoint UID")
     parser.add_argument("--output", help="Physical headphone output UID (not its name)")
     parser.add_argument("--port", type=int, help="Local web UI port")
@@ -112,7 +125,7 @@ def main() -> int:
         return subprocess.run(
             [str(executable), "--list-devices"], check=False
         ).returncode
-    if not arguments.input or not arguments.output:
+    if not arguments.login and (not arguments.input or not arguments.output):
         parser.error("--input and --output are required; use --list-devices for UIDs")
     if not (root / "dist-web" / "index.html").is_file():
         parser.error("Build the desktop UI first: pnpm run build:web")
@@ -140,6 +153,9 @@ def main() -> int:
     logger = logging.getLogger("ear-tuner-windows")
     try:
         with _instance_lock(data / "desktop.lock"):
+            options = DesktopOptions(data)
+            if arguments.login:
+                arguments.input, arguments.output = options.load_devices()
             settings = SettingsManager("settings", str(data))
             settings.read()
             routing = WindowsAudioService(
@@ -157,9 +173,16 @@ def main() -> int:
             try:
                 run_desktop_server(
                     str(root),
-                    lambda: WindowsDesktopPlugin(settings, routing, logger),
+                    lambda: WindowsDesktopPlugin(
+                        settings,
+                        routing,
+                        logger,
+                        options=options,
+                        at_login=arguments.login,
+                    ),
                     port=arguments.port or (0 if arguments.native_window else 5173),
                     window_command=window_command,
+                    options=options if arguments.native_window else None,
                 )
             finally:
                 signal.signal(signal.SIGTERM, previous_handler)

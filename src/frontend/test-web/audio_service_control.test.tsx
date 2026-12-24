@@ -64,3 +64,53 @@ it('does not show the control on unsupported desktop hosts', async () => {
   expect(await screen.findByText('Audio settings')).toBeTruthy()
   await vi.waitFor(() => expect(screen.queryByText('Audio service')).toBeNull())
 })
+
+it('allows a user to cancel reconnection instead of starting a second capture', async () => {
+  const fetchMock = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ running: false, reconnecting: true }),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  const user = userEvent.setup()
+  render(<AudioServiceControl>Audio settings</AudioServiceControl>)
+  await user.click(await screen.findByRole('button', { name: 'Stop Audio' }))
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/audio-service',
+    expect.objectContaining({ method: 'POST', body: '{"running":false}' }),
+  )
+})
+
+it('never selects a fallback Windows output and reloads the confirmed selection on failure', async () => {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return { ok: false, status: 503 }
+    return {
+      ok: true,
+      json: async () =>
+        url === '/api/audio-service'
+          ? { running: false, reconnecting: true, windowsOutput: true }
+          : { selected: 'usb', outputs: [{ uid: 'bt', name: 'Headset' }] },
+    }
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const user = userEvent.setup()
+  render(<AudioServiceControl>Audio settings</AudioServiceControl>)
+  const output = await screen.findByDisplayValue('Output disconnected')
+  expect(screen.getByRole('status').textContent).toContain('VB-CABLE')
+  expect(screen.queryByRole('button', { name: /Audio/ })).toBeNull()
+  await user.selectOptions(output, 'bt')
+  expect(
+    fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST'),
+  ).toEqual([])
+  await user.click(screen.getByRole('button', { name: 'Switch output' }))
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/windows-output',
+    expect.objectContaining({
+      method: 'POST',
+      body: '{"uid":"bt","expected":"usb"}',
+    }),
+  )
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    'Could not confirm',
+  )
+  expect(await screen.findByDisplayValue('Output disconnected')).toBeTruthy()
+})

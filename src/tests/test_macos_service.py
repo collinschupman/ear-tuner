@@ -260,22 +260,22 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_desktop_stops_monitor_and_native_process(self):
         plugin = MacOSDesktopPlugin(Mock(), self.service, self.logger)
         with (
-            patch.object(plugin._coordinator, "start", AsyncMock(return_value=True)),
+            patch.object(plugin, "start", AsyncMock(return_value=True)),
             patch.object(self.service, "output_ready", AsyncMock(return_value=True)),
             patch.object(
-                plugin._coordinator, "stop", AsyncMock(return_value=True)
-            ) as stop,
+                self.service, "execute", AsyncMock(return_value=True)
+            ) as execute,
         ):
             await plugin.restore()
             self.assertIsNotNone(plugin._monitor)
             self.assertTrue(await plugin.stop())
         self.assertTrue(plugin._monitor.cancelled())
-        stop.assert_awaited_once()
+        execute.assert_awaited_once_with("stop")
 
     async def test_desktop_reports_audio_failure_during_settings_restore(self):
         plugin = MacOSDesktopPlugin(Mock(), self.service, self.logger)
         with (
-            patch.object(plugin._coordinator, "start", AsyncMock(return_value=True)),
+            patch.object(plugin, "start", AsyncMock(return_value=True)),
             patch.object(self.service, "output_ready", AsyncMock(return_value=False)),
         ):
             with self.assertRaisesRegex(RuntimeError, "Settings restore failed"):

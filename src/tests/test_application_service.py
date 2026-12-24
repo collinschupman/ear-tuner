@@ -1,8 +1,9 @@
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from ear_tuner.application_service import EarTunerCoordinator
+from ear_tuner.desktop_audio import DesktopAudioSession
 from ear_tuner.settings import DEFAULT_EAR_TUNER
 
 
@@ -128,6 +129,20 @@ class EarTunerCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         await self.audio.health_check()
         self.backend.is_healthy.assert_not_awaited()
 
+    async def test_unconfirmed_desktop_stop_is_not_reported_as_stopped_or_restarted(
+        self,
+    ):
+        session = DesktopAudioSession(
+            self.settings, self.logger, self.service, self.backend
+        )
+        self.service.execute.side_effect = [False, True]
+        self.assertFalse(await session.stop_audio())
+        await session.health_check(resumed=True)
+        self.assertEqual(await session.audio_state(), "unavailable")
+        self.assertTrue(await session.stop_audio())
+        self.assertEqual(await session.audio_state(), "stopped")
+        self.backend.is_healthy.assert_not_awaited()
+
     async def test_disabling_persists_without_stopping_and_logs_mode_change(self):
         value = focus_settings(enabled=False, left_mode=1)
 
@@ -241,6 +256,64 @@ class EarTunerCoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
         self.backend.is_healthy.assert_awaited_once()
         self.service.execute.assert_not_awaited()
+
+    async def test_same_output_reconnecting_restores_profile_once(self):
+        await self.audio.health_check()
+        self.service.current_output.return_value = None
+        await self.audio.health_check()
+        self.service.execute.assert_not_awaited()
+        self.service.current_output.return_value = "speakers"
+        self.settings.getSetting.return_value = focus_settings(enabled=True)
+        await self.audio.health_check()
+        await self.audio.health_check()
+        self.service.execute.assert_awaited_once_with("start")
+        self.backend.apply_ear_tuner.assert_awaited_once_with(
+            focus_settings(enabled=True)
+        )
+
+    async def test_monitor_retries_after_probe_error_and_revalidates_on_wake(self):
+        session = DesktopAudioSession(
+            self.settings, self.logger, self.service, self.backend
+        )
+        self.service.current_output.side_effect = [OSError("not ready"), "speakers"]
+        with (
+            patch("ear_tuner.desktop_audio.time") as clock,
+            patch(
+                "ear_tuner.desktop_audio.asyncio.sleep",
+                side_effect=[None, None, asyncio.CancelledError],
+            ),
+        ):
+            clock.time.side_effect = [0, 2, 2, 602, 602]
+            with self.assertRaises(asyncio.CancelledError):
+                await session._monitor_audio()
+        self.logger.warning.assert_called_once()
+        self.service.execute.assert_not_awaited()
+        self.backend.apply_ear_tuner.assert_awaited_once_with(focus_settings())
+        await session.stop_audio()
+        await session.health_check(resumed=True)
+        self.service.execute.assert_awaited_once_with("stop")
+        self.assertEqual(await session.audio_state(), "stopped")
+
+    async def test_login_retries_unavailable_audio_without_rewriting_the_profile(self):
+        session = DesktopAudioSession(
+            self.settings, self.logger, self.service, self.backend, at_login=True
+        )
+        self.service.execute.side_effect = [False, True, True, True]
+        self.backend.is_healthy.return_value = False
+        self.settings.getSetting.return_value = focus_settings(
+            enabled=True, left_mode=4
+        )
+        try:
+            await session.restore()
+            self.assertEqual(await session.audio_state(), "reconnecting")
+            await session.health_check()
+            self.assertEqual(await session.audio_state(), "enabled")
+            self.backend.apply_ear_tuner.assert_awaited_once_with(
+                self.settings.getSetting.return_value
+            )
+            self.settings.setSetting.assert_not_called()
+        finally:
+            await session.stop()
 
     async def test_health_check_restarts_and_reapplies_after_output_change(self):
         value = focus_settings(enabled=True, left_mode=2, right_mode=2)
