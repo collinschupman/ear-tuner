@@ -5,6 +5,11 @@ service, and portable DSP. It is not part of the submitted Decky release, an
 installer, or a signed desktop distribution. Live Windows audio acceptance is
 still required; cross-compilation alone does not verify driver behavior.
 
+The optional
+[EACP window](../experiments/eacp/README.md#windows-window-with-wasapi) uses the
+same endpoint selection and audio bridge. Restore normal playback before closing
+it, as closing the native window also stops the bridge.
+
 ## Requirements and build
 
 - Windows 10/11, x64, stereo headphones.

@@ -31,6 +31,11 @@ dependencies; see the guides below.
 
 ## Platform development
 
+For the optional [EACP desktop windows](../experiments/eacp/README.md),
+including the
+[standalone Linux host](../experiments/eacp/README.md#linux-desktop-with-pipewire),
+use the experiment's pinned checkout and platform-specific build instructions.
+
 - **Linux:** the [native guide](../native/README.md) covers the PipeWire
   backend, builds, diagnostics, and tests. Steam Deck integration and releases
   are maintained in the separate

@@ -117,25 +117,26 @@ class LinuxDesktopPlugin(EarTunerCoordinator):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument(
+        "--browser", action="store_true", help="Serve the UI without EACP"
+    )
+    arguments = parser.parse_args()
     if sys.platform != "linux":
         parser.error("This launcher requires Linux")
     import fcntl
 
     root = Path(__file__).resolve().parents[2]
     window = root / "tmp/gui/desktop"
-    if not all(
-        path.is_file()
-        for path in (
-            window,
-            root / "tmp/gui/eacp-webkit-helper",
-            root / "dist-web/index.html",
-            root / "native/build-current/decky_ear_tuner_backend",
-        )
-    ):
+    required = [
+        root / "dist-web/index.html",
+        root / "native/build-current/decky_ear_tuner_backend",
+    ]
+    if not arguments.browser:
+        required.extend([window, root / "tmp/gui/eacp-webkit-helper"])
+    if not all(path.is_file() for path in required):
         parser.error("Build the Linux window first: pnpm run build:linux:window")
-    if not os.environ.get("DISPLAY"):
-        parser.error("The WebKitGTK window needs X11 or XWayland")
+    if not arguments.browser and not os.environ.get("DISPLAY"):
+        parser.error("The WebKitGTK window needs X11 or XWayland; try --browser")
 
     logging.basicConfig(level=logging.INFO)
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
@@ -161,7 +162,7 @@ def main() -> int:
                 str(root),
                 lambda: LinuxDesktopPlugin(settings, logger, audio, audio),
                 port=0,
-                window_command=(str(window),),
+                window_command=() if arguments.browser else (str(window),),
             )
     return 0
 

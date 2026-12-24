@@ -105,3 +105,23 @@ class WindowsDesktopTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as result:
                     main()
                 self.assertEqual(result.exception.code, 2)
+
+    def test_native_window_uses_release_executable_and_ephemeral_port(self):
+        with (
+            tempfile.TemporaryDirectory() as data,
+            patch.dict(os.environ, {"LOCALAPPDATA": data}),
+            patch("sys.platform", "win32"),
+            patch(
+                "sys.argv",
+                ["ear-tuner", "--input", "in", "--output", "out", "--native-window"],
+            ),
+            patch.object(Path, "is_file", return_value=True),
+            patch("ear_tuner.windows_desktop._instance_lock"),
+            patch("ear_tuner.windows_desktop.logging.FileHandler"),
+            patch("ear_tuner.windows_desktop.logging.basicConfig"),
+            patch("ear_tuner.windows_desktop.run_desktop_server") as serve,
+        ):
+            self.assertEqual(main(), 0)
+            self.assertEqual(serve.call_args.kwargs["port"], 0)
+            (window,) = serve.call_args.kwargs["window_command"]
+            self.assertEqual(Path(window).parts[-3:], ("gui", "Release", "desktop.exe"))

@@ -1,8 +1,8 @@
 # EACP feasibility experiment
 
-EACP remains optional. The offline probes do not open an audio device. The macOS
-window launcher below uses the real Core Audio host. The regular browser
-launcher, Decky package and shared C++17 DSP do not require EACP.
+EACP remains optional. The offline probes do not open an audio device. The
+window launchers below use real platform audio. The regular browser launcher,
+Decky package and shared C++17 DSP do not require EACP.
 
 ## Reproduce
 
@@ -51,6 +51,49 @@ to resume. Disabling processing alone keeps dry passthrough. Close the window or
 press Ctrl+C in the launcher to stop the host. If startup fails, check the
 launcher terminal and `~/Library/Logs/Ear Tuner/`.
 
+### Windows window with WASAPI
+
+Use the pinned EACP checkout above, `pnpm install --frozen-lockfile` and the
+[Windows prerequisites](../../docs/WINDOWS.md), including VB-CABLE. Install the
+Microsoft Edge WebView2 Runtime if it is missing. Run in PowerShell:
+
+```powershell
+pnpm run build:windows:window
+pnpm run start:windows:window --list-devices
+pnpm run start:windows:window --input '<CABLE Output UID>' --output '<headphone UID>'
+```
+
+Follow the [Windows routing steps](../../docs/WINDOWS.md#route-audio). **Restore
+playback to physical headphones before closing the native window.** Unlike a
+browser tab, closing the window stops the bridge. Disabling DSP leaves the
+bridge running. No driver is installed by the launcher.
+
+### Linux desktop with PipeWire
+
+Run as your regular desktop user, without Decky or another Ear Tuner instance
+running. Use the pinned EACP checkout above, Python 3.10+, PipeWire,
+WirePlumber, `pw-cli`, `pactl`, and a working X11 session or XWayland. The audio
+process is native Linux; WebKitGTK uses X11, not pure Wayland. For Ubuntu 24.04
+see the [CI package list](../../.github/workflows/eacp.yml) for development
+headers. Use CMake 3.31 or newer, not Ubuntu 24.04's stock 3.28. With headphones
+connected at low volume, run:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run build:linux:window
+pnpm run start:linux:window
+```
+
+The host starts its own PipeWire child and uses a private runtime directory for
+the control socket. It does not install a system service. Settings live in
+`$XDG_CONFIG_HOME/ear-tuner` (default `~/.config/ear-tuner`). Try **Stop Audio**
+and **Start Audio**, switch outputs and confirm normal playback after closing.
+Do not run the Decky installer or toggle the Decky plugin during this test.
+
+Without WebKitGTK or XWayland, build only `decky_ear_tuner_backend` and
+`pnpm run build:web`, then run `pnpm run start:linux:window --browser`. Open the
+printed loopback URL and use Ctrl+C in the terminal to stop audio.
+
 ### Offline WebView test
 
 On macOS, after [frontend setup](../../docs/DEVELOPERS.md), leave port 5173 free
@@ -72,7 +115,21 @@ that server or its audio host.
 
 ## Decision
 
-- **Desktop:** Prototype the window first. The macOS smoke test passed. Keep the
+Prefer native windows with the shared React controls for now. EACP's
+[widget layer](https://github.com/eyalamirmusic/eacp/tree/fcac71bd390552fcd25fcd82cd09afbdf935d81d/Lib/eacp/UI)
+draws its own controls on a GPU surface, not an OS-native control hierarchy. It
+supports keyboard focus, but screen-reader integration needs demonstration.
+React keeps one implementation for focus settings, persistence and listening
+samples. The desktop can have its own layout without copying Decky's panel.
+
+Before choosing a toolkit, compare a toggle, a per-ear slider and a focus
+selector with keyboard-only navigation, 200% scaling and VoiceOver, Narrator and
+Orca. Measure launch time, resident memory and idle CPU including helper
+processes. Test WebView media playback and device changes separately. If the
+WebView fails accessibility or pure Wayland is required, compare platform
+widgets or a native toolkit before rewriting the entire UI.
+
+- **Desktop:** The React controls rendered on macOS, Windows and Linux. Keep the
   current control API until settings persistence, permission prompts, keyboard
   and screen-reader navigation, sample playback, tray/quit behavior and recovery
   from device changes work. Windows needs WebView2; Linux needs a compatible
