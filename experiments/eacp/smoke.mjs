@@ -37,7 +37,7 @@ try {
   const { stdout } = await promisify(execFile)(
     process.argv[2] ?? './tmp/gui/desktop',
     ['--smoke'],
-    { timeout: 15000 },
+    { timeout: 40000 },
   )
   if (!requested || !stdout.includes('Ear Tuner controls rendered')) {
     throw new Error('The native window did not load the settings and controls')

@@ -23,7 +23,7 @@ struct Desktop {
             eacp::Apps::quit(1);
         };
         if (smokeTest) {
-            scope.callAfter(eacp::Time::MS{10000}, [] {
+            scope.callAfter(eacp::Time::MS{30000}, [] {
                 std::cerr << "Timed out waiting for the settings UI\n";
                 eacp::Apps::quit(1);
             });

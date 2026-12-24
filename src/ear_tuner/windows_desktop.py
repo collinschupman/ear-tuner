@@ -93,11 +93,14 @@ def main() -> int:
     parser.add_argument("--list-devices", action="store_true")
     parser.add_argument("--input", help="VB-CABLE recording endpoint UID")
     parser.add_argument("--output", help="Physical headphone output UID (not its name)")
-    parser.add_argument("--port", type=int, default=5173, help="Local web UI port")
+    parser.add_argument("--port", type=int, help="Local web UI port")
+    parser.add_argument(
+        "--native-window", action="store_true", help="Use the EACP WebView2 window"
+    )
     arguments = parser.parse_args()
     if sys.platform != "win32":
         parser.error("This launcher requires Windows")
-    if not 1 <= arguments.port <= 65535:
+    if arguments.port is not None and not 1 <= arguments.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     root = Path(__file__).resolve().parents[2]
     executable = (
@@ -115,6 +118,12 @@ def main() -> int:
         parser.error("--input and --output are required; use --list-devices for UIDs")
     if not (root / "dist-web" / "index.html").is_file():
         parser.error("Build the desktop UI first: pnpm run build:web")
+    window_command = ()
+    if arguments.native_window:
+        window = root / "tmp" / "gui" / "Release" / "desktop.exe"
+        if not window.is_file():
+            parser.error("Build the EACP window first: pnpm run build:windows:window")
+        window_command = (str(window),)
 
     if not (local_data := os.environ.get("LOCALAPPDATA")):
         parser.error("LOCALAPPDATA is not set")
@@ -151,7 +160,8 @@ def main() -> int:
                 run_desktop_server(
                     str(root),
                     lambda: WindowsDesktopPlugin(settings, routing, logger),
-                    port=arguments.port,
+                    port=arguments.port or (0 if arguments.native_window else 5173),
+                    window_command=window_command,
                 )
             finally:
                 signal.signal(signal.SIGTERM, previous_handler)

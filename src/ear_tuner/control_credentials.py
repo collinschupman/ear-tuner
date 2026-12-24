@@ -25,8 +25,11 @@ def _validate_metadata(info: os.stat_result, directory: bool) -> None:
         )
 
 
-def _directory() -> int:
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+def _runtime() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+
+
+def _directory(runtime: Path) -> int:
     base = os.open(runtime, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         _validate_metadata(os.fstat(base), True)
@@ -47,8 +50,8 @@ def _directory() -> int:
     return directory
 
 
-def _read_local_token() -> str:
-    directory = _directory()
+def _read_local_token(runtime: Path | None = None) -> str:
+    directory = _directory(runtime or _runtime())
     try:
         descriptor = os.open(
             "control.token",
@@ -69,8 +72,9 @@ def _read_local_token() -> str:
     return value[:64].decode("ascii")
 
 
-def ensure_control_token() -> Path:
-    directory = _directory()
+def ensure_control_token(runtime: Path | None = None) -> Path:
+    runtime = runtime or _runtime()
+    directory = _directory(runtime)
     temporary = f".control-{secrets.token_hex(16)}"
     try:
         descriptor = os.open(
@@ -98,12 +102,8 @@ def ensure_control_token() -> Path:
             os.unlink(temporary, dir_fd=directory)
     finally:
         os.close(directory)
-    _read_local_token()
-    return (
-        Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-        / "ear-tuner"
-        / "control.token"
-    )
+    _read_local_token(runtime)
+    return runtime / "ear-tuner" / "control.token"
 
 
 def read_control_token() -> str:
@@ -144,7 +144,9 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
         self.sock.connect(self._path)
 
 
-def control_request(url: str, timeout: int, *, local: bool = False) -> bytes:
+def control_request(
+    url: str, timeout: int, *, local: bool = False, runtime: Path | None = None
+) -> bytes:
     parsed = urlsplit(url)
     if (
         parsed.scheme != "http"
@@ -175,18 +177,18 @@ def control_request(url: str, timeout: int, *, local: bool = False) -> bytes:
             raise OSError("Host native control request failed") from error
         return result.stdout
 
-    directory = _directory()
+    runtime = runtime or _runtime()
+    directory = _directory(runtime)
     try:
         info = os.stat("control.sock", dir_fd=directory, follow_symlinks=False)
         if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
             raise PermissionError("Native control socket must be user-owned")
     finally:
         os.close(directory)
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
     connection = _UnixHTTPConnection(
         str(runtime / "ear-tuner" / "control.sock"), timeout
     )
-    token = _read_local_token()
+    token = _read_local_token(runtime)
     try:
         path = parsed.path or "/"
         if parsed.query:
