@@ -14,7 +14,7 @@ enum class FocusMode : uint8_t {
     QuietSounds = 4,
 };
 
-/** User-configurable maximum gains and compression threshold for focus DSP. */
+/** Gain curves and dynamics controls for focus DSP. */
 struct DspTuning {
     /** Four-band maximum gains in dB for Low focus. */
     std::array<float, 4> mLowGainsDb{3.0f, 1.5f, 0.0f, 0.0f};
@@ -26,6 +26,10 @@ struct DspTuning {
     float mQuietMaxGainDb = 3.0f;
     /** Compression threshold as a linear signal amplitude. */
     float mCompressionThreshold = 0.125f;
+    /** Share gain reduction between ears with matching focus settings, from 0 to 1. */
+    float mStereoLink = 0.0f;
+    /** Lower the knee and focused ceiling and accelerate recovery, from 0 to 1. */
+    float mComfort = 0.0f;
 };
 
 /**

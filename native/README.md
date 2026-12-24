@@ -10,12 +10,13 @@ Run the commands below from the repository root. Native implementation and tests
 live in `src/native/`, reusable DSP lives in `src/dsp/`, and
 `native/CMakeLists.txt` remains the build entrypoint.
 
-Independent zero-lookahead peak limiters cap fully focused output at `-1 dBFS`,
-after output gain, with immediate attenuation and a 100 ms release. Each ear
-fades independently to or from None over about 20 ms, even if the other ear
-remains active. Global bypass uses the same fades. The dry signal skips limiting
-but still follows the native API's output-gain control. Non-finite input samples
-are replaced with silence on the affected channel before filtering or mixing.
+By default, independent zero-lookahead limiters cap fully focused sample peaks
+at `-1 dBFS`, after output gain, with immediate attenuation and a 100 ms
+release. Each ear fades independently to or from None over about 20 ms, even if
+the other ear remains active. Global bypass uses the same fades. The dry signal
+skips limiting but still follows the native API's output-gain control.
+Non-finite input samples are replaced with silence on the affected channel
+before filtering or mixing.
 
 The Linux backend is a paired PipeWire `pw_stream` smart filter with planar
 left/right audio. PipeWire invokes its DSP callbacks in the graph's real-time
@@ -29,12 +30,12 @@ dynamics timing match the samples being processed. Ingress honors each plane's
 chunk offset, including wraparound, and clamps chunk sizes to the mapped
 capacity before processing.
 
-The focused path uses four-channel wide dynamic range compression (WDRC). Three
+The focused path uses four-band wide dynamic range compression (WDRC). Three
 residual crossovers split each ear at 250 Hz, 1 kHz, and 4 kHz, and the bands
 reconstruct exactly at unity gain. Each band uses a 2:1 compression ratio with
-approximately 5 ms attack and 100 ms release. Mode and strength select the
-maximum low-level gain in each band; louder signals receive progressively less
-gain above the shared compression knee.
+approximately 5 ms attack and 100 ms release by default. Mode and strength
+select the maximum low-level gain in each band; louder signals receive
+progressively less gain above the shared compression knee.
 
 Build and test:
 
@@ -233,6 +234,8 @@ memory until the native backend restarts:
 - `tune_quiet_gain`: Quiet Sounds base gain applied to all four bands
 - `tune_compression_threshold`: maximum WDRC knee as linear full scale
 - `tune_quiet_threshold`: compatibility alias for the compression threshold
+- `tune_stereo_link` and `tune_comfort`:
+  [experimental dynamics](#comparing-experimental-dynamics)
 
 Base band gains are clamped to `-12` through `12` dB, Quiet Sounds base gain to
 `0` through `12` dB per level, and the knee to `0.01` through `1.0`. The default
@@ -240,6 +243,64 @@ knee is `0.125`, approximately `-18 dBFS`. Each channel automatically lowers its
 effective knee when needed for its selected gain and strength. The default
 strength multipliers are `1`, `2.25`, and `3.5` for Weak, Medium, and Strong;
 the effective knee depends on the largest gain in that channel's selected curve.
+
+## Comparing experimental dynamics
+
+Use a backend built from this branch, not the tracked Decky binary or a released
+app. Both controls default to `0` (reference processing), clamp to `[0, 1]` and
+reset on backend restart. They don't change the saved profile or add lookahead.
+
+- **Stereo link** moves corresponding band and limiter gains toward the lower
+  gain without mixing audio between ears. It fades out when either mode is None
+  or the modes or strengths differ. Matching settings link even if separate
+  controls are selected in the UI. More link can mean less boost on the quieter
+  side.
+- **Comfort** starts compression earlier and lowers the focused sample ceiling
+  without lowering the maximum quiet boost. At full strength the effective knee
+  is quartered (floor `0.001`), the ceiling is `0.5` (about `-6 dBFS`) and band
+  release shortens to 25 ms. A second release stage smooths limiter recovery
+  between bass peaks. This is not a true-peak or headphone safety limit.
+
+Start the [macOS](../docs/MACOS.md) or [Windows](../docs/WINDOWS.md) source
+build, enable Quiet Sounds / Medium on both ears and start at low volume. In a
+second terminal, run **one line at a time** (use `curl.exe` in PowerShell).
+Replay the same passage at the same volume. Listen for the position of a soft
+cue after a one-sided impact, not just the louder sound.
+
+```bash
+# Link only
+curl -fsS "http://127.0.0.1:19285/api/v1/control?tune_stereo_link=0.75&tune_comfort=0"
+# Link plus comfort
+curl -fsS "http://127.0.0.1:19285/api/v1/control?tune_stereo_link=0.75&tune_comfort=0.5"
+# Reference (processing still enabled)
+curl -fsS "http://127.0.0.1:19285/api/v1/control?tune_stereo_link=0&tune_comfort=0"
+```
+
+On Linux use the authenticated helper with the same URLs instead of `curl`:
+
+```bash
+python3 src/ear_tuner/control_credentials.py request \
+  "http://127.0.0.1:19285/api/v1/control?tune_stereo_link=0.75&tune_comfort=0.5"
+```
+
+Offline results at 48 kHz, 256-frame blocks, Medium strength and unity output
+gain. Link is `0.75`, comfort is `0.5`. These are signal measurements, not
+listener preferences.
+
+| Measurement                                    | Reference |  Link | Comfort |  Both |
+| ---------------------------------------------- | --------: | ----: | ------: | ----: |
+| Voices: output difference for a 12 dB pan (dB) |       8.2 |  10.9 |     6.6 |  10.3 |
+| Voices: quieter side's gain (dB)               |       5.9 |   3.2 |     5.9 |   2.2 |
+| Quiet Sounds: centered cue imbalance (dB)      |      2.96 |  0.77 |    2.64 |  0.67 |
+| Quiet Sounds: loud event sample peak (dBFS)    |     -1.00 | -1.00 |   -3.15 | -3.15 |
+| Quiet Sounds: quiet gain 100-120 ms later (dB) |      4.95 |  4.95 |    6.20 |  6.20 |
+
+The pan used a 2 kHz tone at `-6/-18 dBFS` peak. The centered `-40 dBFS` 2 kHz
+cue was measured 20-40 ms after a 50 ms, `-2 dBFS`, 100 Hz left-only burst. The
+last two rows used three one-second 2 kHz tones at `-40`, `-6` and `-40 dBFS`
+with 5 ms linear fades. Initial quiet gain was `6.75 dB` in all four cases.
+Comfort recovered faster by 100 ms but gave **less** gain in the first 20-40 ms
+after the loud tone (`2.70` vs `3.38 dB`).
 
 ## Research behind the processing
 

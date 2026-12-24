@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dsp/stereo_frame.h"
+
 #include <array>
 #include <cstddef>
 #include <utility>
@@ -13,7 +15,7 @@
  * @tparam BandCount Number of frequency bands.
  * @tparam BandSplitter Splitter whose output contains BandCount samples.
  * @tparam BandCompressor Compressor type with SetSampleRate, SetParameters,
- *                        and Process methods.
+ *                        and Process methods. Stereo linking also requires UpdateGain.
  */
 template <size_t BandCount, typename BandSplitter, typename BandCompressor>
 class MultiBandWideDynamicRangeCompressor {
@@ -44,15 +46,16 @@ class MultiBandWideDynamicRangeCompressor {
     }
 
     /**
-     * Updates the sample rate of the splitter and every band compressor.
+     * Updates the sample rate and forwards optional timing controls to each compressor.
      *
      * @param sampleRate Audio sample rate in samples per second.
      */
-    void SetSampleRate(float sampleRate) noexcept
+    template <typename... Timing>
+    void SetSampleRate(float sampleRate, Timing... timing) noexcept
     {
         mSplitter.SetSampleRate(sampleRate);
         for (auto &compressor : mCompressors) {
-            compressor.SetSampleRate(sampleRate);
+            compressor.SetSampleRate(sampleRate, timing...);
         }
     }
 
@@ -84,6 +87,29 @@ class MultiBandWideDynamicRangeCompressor {
             output += mCompressors[band].Process(bands[band]);
         }
         return output;
+    }
+
+    /** Link corresponding bands after detection to retain independent release histories. */
+    static StereoFrame ProcessStereo(MultiBandWideDynamicRangeCompressor &left,
+                                     MultiBandWideDynamicRangeCompressor &right, StereoFrame input,
+                                     float link) noexcept
+    {
+        if (link == 0.0f) {
+            return StereoFrame::FromChannels(left.Process(input.Left()),
+                                             right.Process(input.Right()));
+        }
+        const auto leftBands = left.mSplitter.Process(input.Left());
+        const auto rightBands = right.mSplitter.Process(input.Right());
+        float sumLeft = 0.0f;
+        float sumRight = 0.0f;
+        for (size_t band = 0; band < BandCount; ++band) {
+            auto pair = StereoFrame::FromChannels(leftBands[band], rightBands[band]);
+            pair.ApplyLinkedGains(left.mCompressors[band].UpdateGain(pair.Left()),
+                                  right.mCompressors[band].UpdateGain(pair.Right()), link);
+            sumLeft += pair.Left();
+            sumRight += pair.Right();
+        }
+        return StereoFrame::FromChannels(sumLeft, sumRight);
     }
 
    private:

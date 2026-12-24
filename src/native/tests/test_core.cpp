@@ -13,6 +13,7 @@
 #include "http/http_parse.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 using Catch::Approx;
@@ -489,9 +490,10 @@ TEST_CASE("UpdateDspTuning updates supplied values and clamps their ranges")
 {
     EarTunerControlState state;
 
-    REQUIRE(UpdateDspTuning(state,
-                            "tune_low_0=-20&tune_voice_3=20&tune_high_2=6&tune_quiet_gain=20&"
-                            "tune_compression_threshold=0.001"));
+    REQUIRE(
+        UpdateDspTuning(state,
+                        "tune_low_0=-20&tune_voice_3=20&tune_high_2=6&tune_quiet_gain=20&"
+                        "tune_compression_threshold=0.001&tune_stereo_link=1.5&tune_comfort=-1"));
 
     const DspTuning tuning = SnapshotDspTuning(state);
     REQUIRE(tuning.mLowGainsDb[0] == Approx(-12.0f));
@@ -499,6 +501,8 @@ TEST_CASE("UpdateDspTuning updates supplied values and clamps their ranges")
     REQUIRE(tuning.mHighGainsDb[2] == Approx(6.0f));
     REQUIRE(tuning.mQuietMaxGainDb == Approx(12.0f));
     REQUIRE(tuning.mCompressionThreshold == Approx(0.01f));
+    REQUIRE(tuning.mStereoLink == 1.0f);
+    REQUIRE(tuning.mComfort == 0.0f);
 }
 
 TEST_CASE("UpdateDspTuning accepts the quiet threshold alias")
@@ -558,6 +562,81 @@ TEST_CASE("ProcessAudioBlock bypass preserves the original stereo signal")
 
     REQUIRE(outputLeft == inputLeft);
     REQUIRE(outputRight == inputRight);
+}
+
+TEST_CASE("Stereo link ramps toward the original level difference only for matching profiles")
+{
+    EarTunerControlState control;
+    EarTunerProcessor processor;
+    control.mFocusEnabled.store(true);
+    control.mLeftFocusMode.store(4);
+    control.mRightFocusMode.store(4);
+    std::array<float, 1024> inputLeft, inputRight, left, right;
+    inputLeft.fill(0.5f);
+    inputRight.fill(-0.125f);
+    const auto process = [&] {
+        ProcessAudioBlock(control, processor, inputLeft.data(), inputRight.data(), left.data(),
+                          right.data(), left.size(), kTestSampleRate);
+    };
+    bool matching = false;
+    SECTION("matching") { matching = true; }
+    SECTION("different modes") { control.mRightFocusMode.store(2); }
+    SECTION("different strengths") { control.mRightFocusLevel.store(3); }
+    SECTION("dry ear") { control.mRightFocusMode.store(0); }
+
+    for (int block = 0; block < 48; ++block) {
+        process();
+    }
+    const float nearSide = left.back();
+    const float farSide = right.back();
+    REQUIRE(UpdateDspTuning(control, "tune_stereo_link=1"));
+    process();
+    REQUIRE(left.back() == Approx(nearSide).margin(0.0001f));
+    REQUIRE(right.front() == Approx(farSide).margin(0.001f));
+    if (matching) {
+        REQUIRE(right.back() == Approx(-nearSide / 4.0f).margin(0.0001f));
+        REQUIRE(right[479] == Approx((farSide + right.back()) / 2.0f).margin(0.001f));
+        REQUIRE(right.back() > farSide);
+    } else {
+        REQUIRE(right.back() == Approx(farSide).margin(0.0001f));
+    }
+    REQUIRE(UpdateDspTuning(control, "tune_stereo_link=0"));
+    process();
+    REQUIRE(right.back() == Approx(farSide).margin(0.0001f));
+}
+
+TEST_CASE("Comfort keeps quiet gain but reduces loud peaks and recovers for the next quiet cue")
+{
+    struct Levels {
+        float quiet, peak, loud, recovery;
+    };
+    const auto measure = [](float comfort) {
+        EarTunerControlState control;
+        EarTunerProcessor processor;
+        control.mFocusEnabled.store(true);
+        control.mLeftFocusMode.store(4);
+        control.mRightFocusMode.store(0);
+        control.mComfort.store(comfort);
+        std::array<float, 480> input, left, right;
+        const auto play = [&](float amplitude, int blocks) {
+            for (size_t i = 0; i < input.size(); ++i) {
+                input[i] = amplitude * std::sin(2.0f * 3.14159265f * 2000.0f * i / kTestSampleRate);
+            }
+            for (int block = 0; block < blocks; ++block) {
+                ProcessAudioBlock(control, processor, input.data(), input.data(), left.data(),
+                                  right.data(), input.size(), kTestSampleRate);
+            }
+            REQUIRE(right == input);
+            return *std::max_element(left.begin(), left.end());
+        };
+        return Levels{play(0.01f, 100), play(0.5f, 1), play(0.5f, 99), play(0.01f, 11)};
+    };
+    const auto reference = measure(0.0f);
+    const auto comfort = measure(0.5f);
+    REQUIRE(comfort.quiet == Approx(reference.quiet).margin(0.00001f));
+    REQUIRE(comfort.peak < reference.peak * 0.8f);
+    REQUIRE(comfort.loud < reference.loud);
+    REQUIRE(comfort.recovery > reference.recovery);
 }
 
 TEST_CASE("Invalid samples act like silence without muting subsequent audio")

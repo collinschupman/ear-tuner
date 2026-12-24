@@ -1,13 +1,15 @@
 #pragma once
 
+#include "dsp/stereo_frame.h"
+
 #include <algorithm>
 #include <cmath>
 
 /**
- * Stateful peak limiter that caps finite samples at a fixed ceiling.
+ * Stateful peak limiter that caps finite samples at a sample-peak ceiling.
  *
- * Gain reduction is applied immediately; gain then recovers toward unity using
- * a fixed release time. Non-finite input samples are replaced with silence.
+ * Gain reduction is applied immediately; gain then recovers toward unity.
+ * Non-finite input samples are replaced with silence.
  */
 class PeakLimiter {
    public:
@@ -17,13 +19,18 @@ class PeakLimiter {
      * Invalid sample rates are ignored, leaving the previous release rate.
      *
      * @param sampleRate Audio sample rate in samples per second.
+     * @param releaseSpeed Multiplier on the default release rate.
+     * @param smoothing Additional release stage as a fraction of the release time.
      */
-    void SetSampleRate(float sampleRate) noexcept
+    void SetSampleRate(float sampleRate, float releaseSpeed = 1.0f, float smoothing = 0.0f) noexcept
     {
-        if (sampleRate <= 0.0f || !std::isfinite(sampleRate)) {
+        if (sampleRate <= 0.0f || !std::isfinite(sampleRate) || releaseSpeed <= 0.0f ||
+            !std::isfinite(releaseSpeed) || !std::isfinite(smoothing)) {
             return;
         }
-        mReleaseRate = 1.0f / (sampleRate * kReleaseSeconds);
+        const float releaseSamples = sampleRate * kReleaseSeconds / releaseSpeed;
+        mReleaseRate = 1.0f / releaseSamples;
+        mSmoothingRate = 1.0f / std::max(1.0f, releaseSamples * smoothing);
     }
 
     /**
@@ -35,21 +42,44 @@ class PeakLimiter {
     float Process(float input) noexcept
     {
         input = std::isfinite(input) ? input : 0.0f;
-        const float magnitude = std::abs(input);
-        const float targetGain = kCeiling / std::max(magnitude, kCeiling);
-        const float releasedGain = mGain + (targetGain - mGain) * mReleaseRate;
-        mGain = std::min(targetGain, releasedGain);
-
-        return std::clamp(input * mGain, -kCeiling, kCeiling);
+        return std::clamp(input * UpdateGain(input, kCeiling), -kCeiling, kCeiling);
     }
 
-    /** Returns the maximum output magnitude as a linear amplitude. */
+    /** Limit both channels, optionally sharing attenuation during attack and recovery. */
+    static StereoFrame ProcessStereo(PeakLimiter &left, PeakLimiter &right, StereoFrame input,
+                                     float link, float ceiling) noexcept
+    {
+        input = input.Sanitized();
+        input.ApplyLinkedGains(left.UpdateGain(input.Left(), ceiling),
+                               right.UpdateGain(input.Right(), ceiling), link);
+        return StereoFrame::FromChannels(std::clamp(input.Left(), -ceiling, ceiling),
+                                         std::clamp(input.Right(), -ceiling, ceiling));
+    }
+
+    /** Returns the default maximum output magnitude as a linear amplitude. */
     static constexpr float Ceiling() { return kCeiling; }
 
    private:
+    float UpdateGain(float input, float ceiling) noexcept
+    {
+        const float magnitude = std::abs(input);
+        float targetGain = ceiling / std::max(magnitude, ceiling);
+        // Slow the start of a fast release between bass peaks, never the attack.
+        if (mSmoothingRate < 1.0f) {
+            targetGain = std::min(
+                targetGain, mSmoothedTarget + (targetGain - mSmoothedTarget) * mSmoothingRate);
+        }
+        mSmoothedTarget = targetGain;
+        const float releasedGain = mGain + (targetGain - mGain) * mReleaseRate;
+        mGain = std::min(targetGain, releasedGain);
+        return mGain;
+    }
+
     static constexpr float kCeiling = 0.89125094f;
     static constexpr float kReleaseSeconds = 0.1f;
 
     float mGain = 1.0f;
     float mReleaseRate = 0.0f;
+    float mSmoothedTarget = 1.0f;
+    float mSmoothingRate = 1.0f;
 };

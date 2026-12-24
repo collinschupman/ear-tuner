@@ -171,6 +171,12 @@ TEST_CASE("POSIX HTTP server applies focus controls and gates bypass state")
     REQUIRE(server.mControl.mOutputGain.load(std::memory_order_relaxed) == 1.5f);
     REQUIRE(SnapshotDspTuning(server.mControl).mVoiceGainsDb[1] == 5.0f);
 
+    const auto tuning = server.Request("/api/v1/control?tune_stereo_link=0.75&tune_comfort=0.5");
+    REQUIRE(tuning.find("200 OK") != std::string::npos);
+    REQUIRE(SnapshotDspTuning(server.mControl).mStereoLink == 0.75f);
+    REQUIRE(SnapshotDspTuning(server.mControl).mComfort == 0.5f);
+    REQUIRE(server.mControl.mFocusBypassed.load());
+
     const std::string disabledResponse = server.Request("/api/v1/control?focus_enabled=0");
 
     REQUIRE(disabledResponse.find("HTTP/1.1 200 OK") != std::string::npos);
@@ -195,13 +201,15 @@ TEST_CASE("POSIX HTTP server rejects invalid parameters without changing control
     server.Start();
     REQUIRE(server.WaitUntilReady());
 
-    for (const auto *query : {"focus_enabled=1&output_gain=nan", "focus_enabled=1&tune_voice_1=inf",
-                              "focus_enabled=1&output_gain=1junk"}) {
+    for (const auto *query :
+         {"focus_enabled=1&output_gain=nan", "focus_enabled=1&tune_voice_1=inf",
+          "focus_enabled=1&output_gain=1junk", "tune_stereo_link=1&tune_comfort=nan"}) {
         const auto response = server.Request(std::string("/api/v1/control?") + query);
         REQUIRE(response.find("400 Bad Request") != std::string::npos);
         REQUIRE_FALSE(server.mControl.mFocusEnabled.load());
         REQUIRE(server.mControl.mOutputGain.load() == 1.0f);
         REQUIRE(SnapshotDspTuning(server.mControl).mVoiceGainsDb[1] == 1.5f);
+        REQUIRE(SnapshotDspTuning(server.mControl).mStereoLink == 0.0f);
     }
     REQUIRE(server.Request("/api/v1/control?unrelated_output_gain=1").find("400 Bad Request") !=
             std::string::npos);

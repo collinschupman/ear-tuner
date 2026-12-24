@@ -50,6 +50,8 @@ DspTuning SnapshotDspTuning(const EarTunerControlState &state)
     }
     tuning.mQuietMaxGainDb = state.mQuietMaxGainDb.load(std::memory_order_relaxed);
     tuning.mCompressionThreshold = state.mCompressionThreshold.load(std::memory_order_relaxed);
+    tuning.mStereoLink = state.mStereoLink.load(std::memory_order_relaxed);
+    tuning.mComfort = state.mComfort.load(std::memory_order_relaxed);
     return tuning;
 }
 
@@ -73,6 +75,16 @@ bool UpdateDspTuning(EarTunerControlState &state, const std::string &query)
             static_cast<float>(std::clamp(value, static_cast<double>(kMinCompressionThreshold),
                                           static_cast<double>(kMaxCompressionThreshold))),
             std::memory_order_relaxed);
+        updated = true;
+    }
+    if (ParseParam(query, "tune_stereo_link", value)) {
+        state.mStereoLink.store(static_cast<float>(std::clamp(value, 0.0, 1.0)),
+                                std::memory_order_relaxed);
+        updated = true;
+    }
+    if (ParseParam(query, "tune_comfort", value)) {
+        state.mComfort.store(static_cast<float>(std::clamp(value, 0.0, 1.0)),
+                             std::memory_order_relaxed);
         updated = true;
     }
     return updated;

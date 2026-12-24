@@ -159,11 +159,16 @@ TEST_CASE("EarTunerProcessor benchmarks", "[benchmark][processor]")
 TEST_CASE("ProcessAudioBlock benchmarks", "[benchmark][block]")
 {
     const auto benchmarkBlock = [](Catch::Benchmark::Chronometer meter, bool focusEnabled,
-                                   uint32_t frames, bool silentInput) {
+                                   uint32_t frames, bool silentInput, bool linkedComfort = false) {
         EarTunerControlState control;
         control.mFocusEnabled.store(focusEnabled);
-        control.mLeftFocusMode.store(static_cast<uint8_t>(FocusMode::Voices));
+        control.mLeftFocusMode.store(
+            static_cast<uint8_t>(linkedComfort ? FocusMode::QuietSounds : FocusMode::Voices));
         control.mRightFocusMode.store(static_cast<uint8_t>(FocusMode::QuietSounds));
+        if (linkedComfort) {
+            control.mStereoLink.store(0.5f);
+            control.mComfort.store(0.5f);
+        }
         control.mLeftFocusLevel.store(3);
         control.mRightFocusLevel.store(3);
         EarTunerProcessor processor;
@@ -188,4 +193,10 @@ TEST_CASE("ProcessAudioBlock benchmarks", "[benchmark][block]")
 
     BENCHMARK_ADVANCED(BlockName("Block, silence"))
     (Catch::Benchmark::Chronometer meter) { benchmarkBlock(meter, true, kBlockFrames, true); };
+
+    BENCHMARK_ADVANCED(BlockName("Block, stereo link and comfort"))
+    (Catch::Benchmark::Chronometer meter)
+    {
+        benchmarkBlock(meter, true, kBlockFrames, false, true);
+    };
 }

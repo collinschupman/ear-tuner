@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+
 #if defined(__GNUC__) || defined(__clang__)
 /** Four-lane SIMD storage used for two-channel audio samples. */
 using SimdFloat4 = float __attribute__((vector_size(16)));
@@ -36,5 +39,23 @@ struct StereoFrame {
     {
         mSamples[0] = left;
         mSamples[1] = right;
+    }
+
+    StereoFrame Sanitized() const noexcept
+    {
+        return FromChannels(std::isfinite(Left()) ? Left() : 0.0f,
+                            std::isfinite(Right()) ? Right() : 0.0f);
+    }
+
+    /** Share only gain reduction, never samples from the other channel. */
+    void ApplyLinkedGains(float leftGain, float rightGain, float link) noexcept
+    {
+        if (link > 0.0f) {
+            const float common = std::min(leftGain, rightGain);
+            leftGain = common + (1.0f - link) * (leftGain - common);
+            rightGain = common + (1.0f - link) * (rightGain - common);
+        }
+        mSamples[0] *= leftGain;
+        mSamples[1] *= rightGain;
     }
 };

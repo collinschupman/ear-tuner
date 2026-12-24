@@ -38,6 +38,10 @@ struct EarTunerControlState {
     std::atomic<float> mQuietMaxGainDb{3.0f};
     /** Linear signal-amplitude threshold used for compression. */
     std::atomic<float> mCompressionThreshold{0.125f};
+    /** Fraction of gain reduction shared by matching ears. */
+    std::atomic<float> mStereoLink{0.0f};
+    /** Amount of peak reduction and faster recovery for focused audio. */
+    std::atomic<float> mComfort{0.0f};
 };
 
 /**
@@ -69,7 +73,8 @@ DspTuning SnapshotDspTuning(const EarTunerControlState &state);
  * Parses and applies tuning parameters present in a query string.
  *
  * Band gains are clamped to [-12, 12] dB, quiet maximum gain to [0, 12] dB,
- * and compression threshold to [0.01, 1]. Unspecified parameters are unchanged.
+ * compression threshold to [0.01, 1], and stereo link and comfort to [0, 1].
+ * Unspecified parameters are unchanged.
  *
  * @param state Control state to update.
  * @param query Query string containing tuning parameters.

@@ -9,7 +9,6 @@
 #include "ear_tuner/focus_types.h"
 
 #include <algorithm>
-#include <cmath>
 
 /**
  * Processes stereo samples with independent focus settings for each channel.
@@ -32,24 +31,32 @@ class EarTunerProcessor {
      * @param rightMode Focus mode for the right channel.
      * @param rightLevel Focus strength for the right channel.
      * @param sampleRate Audio sample rate in samples per second.
-     * @param tuning Frequency-band gains and compression threshold.
+     * @param tuning Band gains, compression threshold and optional dynamics controls.
      * @param outputGain Linear output gain, clamped to [0, 1.5].
      */
     void Configure(FocusMode leftMode, uint8_t leftLevel, FocusMode rightMode, uint8_t rightLevel,
                    float sampleRate, const DspTuning &tuning = {}, float outputGain = 1.0f)
     {
-        if (sampleRate != mSampleRate) {
-            mLeftCompressor.SetSampleRate(sampleRate);
-            mRightCompressor.SetSampleRate(sampleRate);
-            mLeftOutputLimiter.SetSampleRate(sampleRate);
-            mRightOutputLimiter.SetSampleRate(sampleRate);
+        const float comfort = std::clamp(tuning.mComfort, 0.0f, 1.0f);
+        if (sampleRate != mSampleRate || comfort != mTargetComfort) {
+            const float releaseSpeed = 1.0f + 3.0f * comfort;
+            mLeftCompressor.SetSampleRate(sampleRate, releaseSpeed);
+            mRightCompressor.SetSampleRate(sampleRate, releaseSpeed);
+            mLeftOutputLimiter.SetSampleRate(sampleRate, releaseSpeed, comfort);
+            mRightOutputLimiter.SetSampleRate(sampleRate, releaseSpeed, comfort);
+            mTargetComfort = comfort;
             mSampleRate = sampleRate;
             mTransitionRate = 1.0f / (sampleRate * kTransitionSeconds);
         }
         mTargetOutputGain = std::clamp(outputGain, 0.0f, kMaximumOutputGain);
-        if (!mGainInitialized) {
+        const bool matching =
+            leftMode != FocusMode::Off && leftMode == rightMode && leftLevel == rightLevel;
+        mTargetStereoLink = matching ? std::clamp(tuning.mStereoLink, 0.0f, 1.0f) : 0.0f;
+        if (!mInitialized) {
             mOutputGain = mTargetOutputGain;
-            mGainInitialized = true;
+            mStereoLink = mTargetStereoLink;
+            mComfort = mTargetComfort;
+            mInitialized = true;
         }
         mLeftMode = leftMode;
         mRightMode = rightMode;
@@ -79,37 +86,45 @@ class EarTunerProcessor {
     void Process(StereoFrame &input)
     {
         // Reject non-finite samples before they enter the stateful crossovers or dry path.
-        const float left = std::isfinite(input.Left()) ? input.Left() : 0.0f;
-        const float right = std::isfinite(input.Right()) ? input.Right() : 0.0f;
+        const StereoFrame dry = input.Sanitized();
         mOutputGain = Ramp(mOutputGain, mTargetOutputGain);
-        const float wetLeft =
-            mLeftOutputLimiter.Process(mLeftCompressor.Process(left) * mOutputGain);
-        const float wetRight =
-            mRightOutputLimiter.Process(mRightCompressor.Process(right) * mOutputGain);
-        input.SetChannels(Mix(left * mOutputGain, wetLeft, mLeftMode, mLeftWetMix),
-                          Mix(right * mOutputGain, wetRight, mRightMode, mRightWetMix));
+        mStereoLink = Ramp(mStereoLink, mTargetStereoLink);
+        mComfort = Ramp(mComfort, mTargetComfort);
+        auto wet = Compressor::ProcessStereo(mLeftCompressor, mRightCompressor, dry, mStereoLink);
+        wet.SetChannels(wet.Left() * mOutputGain, wet.Right() * mOutputGain);
+        const float ceiling =
+            PeakLimiter::Ceiling() + mComfort * (kComfortCeiling - PeakLimiter::Ceiling());
+        wet = PeakLimiter::ProcessStereo(mLeftOutputLimiter, mRightOutputLimiter, wet, mStereoLink,
+                                         ceiling);
+        input.SetChannels(Mix(dry.Left() * mOutputGain, wet.Left(), mLeftMode, mLeftWetMix),
+                          Mix(dry.Right() * mOutputGain, wet.Right(), mRightMode, mRightWetMix));
     }
 
    private:
     static constexpr float kTransitionSeconds = 0.02f;
     static constexpr float kMaximumOutputGain = 1.5f;
+    static constexpr float kComfortCeiling = 0.5f;
 
     using Compressor = FourBandWideDynamicRangeCompressor<FourBandSplitter<OnePoleLowPass>,
                                                           WideDynamicRangeCompressor>;
 
-    static void ConfigureFocus(Compressor &compressor, FocusMode mode, uint8_t level,
-                               const DspTuning &tuning)
+    void ConfigureFocus(Compressor &compressor, FocusMode mode, uint8_t level,
+                        const DspTuning &tuning) const
     {
         // Keep the last wet curve running while this ear fades to dry.
         if (mode != FocusMode::Off) {
             const auto gains = FocusCompressionGains(mode, level, tuning);
-            compressor.SetParameters(
-                gains, EffectiveCompressionThreshold(gains, tuning.mCompressionThreshold));
+            const float knee = EffectiveCompressionThreshold(gains, tuning.mCompressionThreshold);
+            // Full comfort starts compression 12 dB earlier without changing the quiet boost.
+            compressor.SetParameters(gains, knee * (1.0f - 0.75f * mTargetComfort));
         }
     }
 
     float Ramp(float current, float target) const
     {
+        if (current == target) {
+            return current;
+        }
         if (current < target) {
             return std::min(target, current + mTransitionRate);
         }
@@ -134,7 +149,11 @@ class EarTunerProcessor {
     float mTransitionRate = 0.0f;
     float mOutputGain = 1.0f;
     float mTargetOutputGain = 1.0f;
-    bool mGainInitialized = false;
+    float mStereoLink = 0.0f;
+    float mTargetStereoLink = 0.0f;
+    float mComfort = 0.0f;
+    float mTargetComfort = 0.0f;
+    bool mInitialized = false;
     Compressor mLeftCompressor;
     Compressor mRightCompressor;
     PeakLimiter mLeftOutputLimiter;

@@ -119,3 +119,40 @@ TEST_CASE("peak limiter caps peaks and recovers smoothly")
     }
     REQUIRE(recovered == Approx(0.5f).margin(0.0001f));
 }
+
+TEST_CASE("linked limiting shares attenuation without crossfeed or changing independent recovery")
+{
+    PeakLimiter left, right;
+    left.SetSampleRate(kSampleRate);
+    right.SetSampleRate(kSampleRate);
+    const auto limit = [&](float l, float r, float link) {
+        return PeakLimiter::ProcessStereo(left, right, StereoFrame::FromChannels(l, r), link, 0.5f);
+    };
+    const auto burst = limit(1.0f, 0.0f, 1.0f);
+    REQUIRE(burst.Left() == 0.5f);
+    REQUIRE(burst.Right() == 0.0f);
+    const auto centered = limit(0.1f, 0.1f, 1.0f);
+    REQUIRE(centered.Left() < 0.1f);
+    REQUIRE(centered.Right() == Approx(centered.Left()));
+    const auto partial = limit(0.1f, 0.1f, 0.5f);
+    REQUIRE(partial.Right() > partial.Left());
+    REQUIRE(partial.Right() < 0.1f);
+    REQUIRE(limit(0.1f, 0.1f, 0.0f).Right() == 0.1f);
+}
+
+TEST_CASE("smoothed limiter release reduces gain swings between bass peaks without delaying attack")
+{
+    PeakLimiter fast, smoothed;
+    fast.SetSampleRate(kSampleRate, 2.5f);
+    smoothed.SetSampleRate(kSampleRate, 2.5f, 0.5f);
+    const float peak = fast.Process(2.0f);
+    REQUIRE(smoothed.Process(2.0f) == peak);
+    for (int i = 0; i < 384; ++i) {
+        fast.Process(0.0f);
+        smoothed.Process(0.0f);
+    }
+    const float first = smoothed.Process(0.5f);
+    REQUIRE(first > peak / 4.0f);
+    REQUIRE(first < fast.Process(0.5f));
+    REQUIRE(smoothed.Process(-4.0f) == Approx(-PeakLimiter::Ceiling()));
+}

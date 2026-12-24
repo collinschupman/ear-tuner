@@ -34,14 +34,16 @@ class WideDynamicRangeCompressor {
      * Invalid sample rates are ignored, leaving the previous rates unchanged.
      *
      * @param sampleRate Audio sample rate in samples per second.
+     * @param releaseSpeed Multiplier on the configured release rate.
      */
-    void SetSampleRate(float sampleRate) noexcept
+    void SetSampleRate(float sampleRate, float releaseSpeed = 1.0f) noexcept
     {
-        if (sampleRate <= 0.0f || !std::isfinite(sampleRate)) {
+        if (sampleRate <= 0.0f || !std::isfinite(sampleRate) || releaseSpeed <= 0.0f ||
+            !std::isfinite(releaseSpeed)) {
             return;
         }
         mAttackRate = 1.0f / (sampleRate * mAttackSeconds);
-        mReleaseRate = 1.0f / (sampleRate * mReleaseSeconds);
+        mReleaseRate = releaseSpeed / (sampleRate * mReleaseSeconds);
     }
 
     /**
@@ -77,7 +79,12 @@ class WideDynamicRangeCompressor {
         if (!std::isfinite(input)) {
             return 0.0f;
         }
+        return input * UpdateGain(input);
+    }
 
+    /** Advance the detector for one finite sample without applying the gain yet. */
+    float UpdateGain(float input) noexcept
+    {
         const float magnitude = std::abs(input);
         const float envelopeAttack = static_cast<float>(magnitude > mEnvelope);
         const float envelopeRate = mReleaseRate + (mAttackRate - mReleaseRate) * envelopeAttack;
@@ -90,7 +97,7 @@ class WideDynamicRangeCompressor {
         const float gainAttack = static_cast<float>(targetGain < mGain);
         const float gainRate = mReleaseRate + (mAttackRate - mReleaseRate) * gainAttack;
         mGain += (targetGain - mGain) * gainRate;
-        return input * mGain;
+        return mGain;
     }
 
    private:
