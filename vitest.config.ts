@@ -13,7 +13,7 @@ export default defineConfig({
     },
     restoreMocks: true,
     coverage: {
-      include: ['src/frontend/decky/app.tsx'],
+      include: ['src/frontend/decky/app.tsx', 'src/frontend/decky/settings.ts'],
       provider: 'v8',
       reporter: ['text'],
     },

@@ -9,7 +9,12 @@ import type {
   ToggleFieldProps,
 } from '@decky/ui'
 import { auditionSampleUrl } from './audition_sample'
+import { editSettings, useEarTunerSettings } from './settings'
+import type { FocusLevel, FocusMode } from './settings'
 import './styles.css'
+
+export { configureDeckyPersistence } from './settings'
+export type { EarTunerSettings } from './settings'
 
 const AUDITION_SAMPLE_VOLUME = 1
 const GITHUB_REPOSITORY_URL =
@@ -23,13 +28,6 @@ const HEADPHONE_ADVISORY =
 const SEPARATE_EARS_LABEL = 'Adjust Ears Separately'
 const PLAY_SAMPLE_LABEL = 'Play'
 const STOP_SAMPLE_LABEL = 'Stop'
-const STANDALONE_SETTINGS_API_URL = '/api/ear-tuner'
-const STORAGE_KEYS = {
-  enabled: 'focus-enabled',
-  separateChannels: 'focus-separate-channels',
-  mode: { left: 'focus-mode-left', right: 'focus-mode-right' },
-  level: { left: 'focus-level-left', right: 'focus-level-right' },
-} as const
 
 const FOCUS_MODE_MENU_OPTIONS = [
   { value: 1, label: 'Low Frequencies' },
@@ -39,22 +37,7 @@ const FOCUS_MODE_MENU_OPTIONS = [
   { value: 0, label: 'None' },
 ] as const
 
-type FocusMode = 0 | 1 | 2 | 3 | 4
-type FocusLevel = 1 | 2 | 3
 type Channel = 'left' | 'right'
-type EarTunerSettings = {
-  enabled: boolean
-  separate_channels: boolean
-  left_mode: FocusMode
-  left_level: FocusLevel
-  right_mode: FocusMode
-  right_level: FocusLevel
-}
-
-type DeckyPersistence = {
-  get: () => Promise<EarTunerSettings>
-  set: (value: EarTunerSettings) => Promise<boolean>
-}
 
 type DeckyContextMenu = {
   Hide: () => void
@@ -92,10 +75,6 @@ type DeckyUiComponents = {
   ) => DeckyContextMenu
 }
 
-let deckyPersistence: DeckyPersistence | undefined
-let latestEarTunerSettings: EarTunerSettings | null = null
-let confirmedEarTunerSettings: EarTunerSettings | null = null
-let settingsWriteQueue = Promise.resolve()
 let pendingModeMenuRestore:
   { channel: Channel; scrollTop: number | undefined } | undefined
 let pendingGuideRestore: { scrollTop: number | undefined } | undefined
@@ -116,72 +95,6 @@ export function stopAuditionSample(): void {
   if (!auditionAudio) return
   auditionAudio.pause()
   auditionAudio.currentTime = 0
-}
-
-function getStandalonePersistence(): DeckyPersistence {
-  return {
-    get: () =>
-      fetch(STANDALONE_SETTINGS_API_URL).then((response) => {
-        if (!response.ok)
-          throw new Error(`Desktop settings request failed: ${response.status}`)
-        return response.json() as Promise<EarTunerSettings>
-      }),
-    set: (value) =>
-      fetch(STANDALONE_SETTINGS_API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(value),
-      }).then((response) => response.ok),
-  }
-}
-
-export function configureDeckyPersistence(persistence: DeckyPersistence): void {
-  deckyPersistence = persistence
-}
-
-function getDeckyPersistence(): Promise<DeckyPersistence> {
-  return Promise.resolve(deckyPersistence ?? getStandalonePersistence())
-}
-
-function saveEarTunerSettings(value: EarTunerSettings): Promise<void> {
-  const result = settingsWriteQueue.then(async () => {
-    const persistence = await getDeckyPersistence()
-    const applied = await persistence.set(value)
-    if (!applied)
-      throw new Error('The backend did not confirm the settings update')
-    confirmedEarTunerSettings = value
-  })
-  settingsWriteQueue = result.then(
-    () => undefined,
-    () => undefined,
-  )
-  return result
-}
-
-function sameSettings(
-  left: EarTunerSettings,
-  right: EarTunerSettings,
-): boolean {
-  return (
-    left.enabled === right.enabled &&
-    left.separate_channels === right.separate_channels &&
-    left.left_mode === right.left_mode &&
-    left.left_level === right.left_level &&
-    left.right_mode === right.right_mode &&
-    left.right_level === right.right_level
-  )
-}
-
-function cacheSettings(value: EarTunerSettings): void {
-  localStorage.setItem(STORAGE_KEYS.enabled, String(value.enabled))
-  localStorage.setItem(
-    STORAGE_KEYS.separateChannels,
-    String(value.separate_channels),
-  )
-  localStorage.setItem(STORAGE_KEYS.mode.left, String(value.left_mode))
-  localStorage.setItem(STORAGE_KEYS.mode.right, String(value.right_mode))
-  localStorage.setItem(STORAGE_KEYS.level.left, String(value.left_level))
-  localStorage.setItem(STORAGE_KEYS.level.right, String(value.right_level))
 }
 
 function findScrollableAncestor(element: HTMLElement): HTMLElement | null {
@@ -415,20 +328,6 @@ export function DeckyPluginContent({
   )
 }
 
-function readStoredNumber<T extends number>(
-  key: string,
-  fallback: T,
-  min: number,
-  max: number,
-): T {
-  const storedValue = localStorage.getItem(key)
-  if (storedValue === null || storedValue.trim() === '') return fallback
-  const value = Number(storedValue)
-  return Number.isInteger(value) && value >= min && value <= max
-    ? (value as T)
-    : fallback
-}
-
 function DeckyChannelControls({
   deckyUi,
   channel,
@@ -449,9 +348,6 @@ function DeckyChannelControls({
   onLevelChange: (value: FocusLevel) => void
 }) {
   const { PanelSection, PanelSectionRow, SliderField } = deckyUi
-  const [selectedMode, setSelectedMode] = React.useState(mode)
-
-  React.useEffect(() => setSelectedMode(mode), [mode])
 
   return (
     <PanelSection title={name}>
@@ -460,15 +356,12 @@ function DeckyChannelControls({
           deckyUi={deckyUi}
           channel={channel}
           label="Current Focus Mode:"
-          value={selectedMode}
+          value={mode}
           disabled={!enabled}
-          onChange={(nextMode) => {
-            setSelectedMode(nextMode)
-            onModeChange(nextMode)
-          }}
+          onChange={onModeChange}
         />
       </PanelSectionRow>
-      {selectedMode !== 0 && (
+      {mode !== 0 && (
         <PanelSectionRow>
           <SliderField
             label="Adjustment level"
@@ -669,45 +562,8 @@ export function App({
   onOpenInfo?: () => void
   quickAccessVisible?: boolean
 }) {
-  const initialSettings = latestEarTunerSettings
-  const [enabled, setEnabled] = React.useState(
-    () =>
-      initialSettings?.enabled ??
-      localStorage.getItem(STORAGE_KEYS.enabled) === 'true',
-  )
-  const [separateChannels, setSeparateChannels] = React.useState(
-    () =>
-      initialSettings?.separate_channels ??
-      localStorage.getItem(STORAGE_KEYS.separateChannels) === 'true',
-  )
-  const [leftMode, setLeftMode] = React.useState<FocusMode>(
-    () =>
-      initialSettings?.left_mode ??
-      readStoredNumber(STORAGE_KEYS.mode.left, 2, 0, 4),
-  )
-  const [rightMode, setRightMode] = React.useState<FocusMode>(
-    () =>
-      initialSettings?.right_mode ??
-      readStoredNumber(STORAGE_KEYS.mode.right, 2, 0, 4),
-  )
-  const [leftLevel, setLeftLevel] = React.useState<FocusLevel>(
-    () =>
-      initialSettings?.left_level ??
-      readStoredNumber(STORAGE_KEYS.level.left, 2, 1, 3),
-  )
-  const [rightLevel, setRightLevel] = React.useState<FocusLevel>(
-    () =>
-      initialSettings?.right_level ??
-      readStoredNumber(STORAGE_KEYS.level.right, 2, 1, 3),
-  )
-  const [hydrated, setHydrated] = React.useState(false)
-  const [settingsLoadFailed, setSettingsLoadFailed] = React.useState(false)
-  const [settingsChanged, setSettingsChanged] = React.useState(false)
-  const [settingsError, setSettingsError] = React.useState<string | null>(null)
-  const restoredSettings = React.useRef<EarTunerSettings | null>(null)
-  const pendingSaveTimeout = React.useRef<number | undefined>(undefined)
-  const leftModeRef = React.useRef(leftMode)
-  const rightModeRef = React.useRef(rightMode)
+  const settings = useEarTunerSettings(quickAccessVisible)
+  const hydrated = settings !== null
   const guideButtonRef = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
@@ -735,93 +591,6 @@ export function App({
   }
 
   React.useEffect(() => {
-    let active = true
-    getDeckyPersistence()
-      .then((persistence) => persistence.get())
-      .then((saved) => {
-        if (!active || !saved) return
-        const current = latestEarTunerSettings ?? saved
-        confirmedEarTunerSettings ??= saved
-        latestEarTunerSettings = current
-        setEnabled(current.enabled)
-        setSeparateChannels(current.separate_channels)
-        setLeftMode(current.left_mode)
-        leftModeRef.current = current.left_mode
-        setLeftLevel(current.left_level)
-        setRightMode(current.right_mode)
-        rightModeRef.current = current.right_mode
-        setRightLevel(current.right_level)
-      })
-      .catch((error) => {
-        if (active) setSettingsLoadFailed(true)
-        console.error('Could not load Ear Tuner settings:', error)
-      })
-      .finally(() => {
-        if (active) setHydrated(true)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
-
-  const saveSettings = (value: EarTunerSettings) => {
-    setSettingsError(null)
-    void saveEarTunerSettings(value).catch((error) => {
-      console.error('Could not save Ear Tuner settings:', error)
-      if (latestEarTunerSettings !== value) return
-      const confirmed = confirmedEarTunerSettings
-      if (confirmed) {
-        restoredSettings.current = confirmed
-        latestEarTunerSettings = confirmed
-        cacheSettings(confirmed)
-        setEnabled(confirmed.enabled)
-        setSeparateChannels(confirmed.separate_channels)
-        leftModeRef.current = confirmed.left_mode
-        rightModeRef.current = confirmed.right_mode
-        setLeftMode(confirmed.left_mode)
-        setRightMode(confirmed.right_mode)
-        setLeftLevel(confirmed.left_level)
-        setRightLevel(confirmed.right_level)
-      }
-      setSettingsError(
-        'Settings were not confirmed. Audio may still use the previous settings. Try your change again.',
-      )
-    })
-  }
-
-  React.useEffect(() => {
-    if (!hydrated || (settingsLoadFailed && !settingsChanged)) return
-    const value: EarTunerSettings = {
-      enabled,
-      separate_channels: separateChannels,
-      left_mode: leftModeRef.current,
-      left_level: leftLevel,
-      right_mode: rightModeRef.current,
-      right_level: rightLevel,
-    }
-    cacheSettings(value)
-    latestEarTunerSettings = value
-    if (restoredSettings.current) {
-      const restored = sameSettings(value, restoredSettings.current)
-      restoredSettings.current = null
-      if (restored) return
-    }
-    const timeout = window.setTimeout(() => {
-      saveSettings(value)
-    }, 150)
-    pendingSaveTimeout.current = timeout
-    return () => window.clearTimeout(timeout)
-  }, [
-    hydrated,
-    enabled,
-    separateChannels,
-    leftLevel,
-    rightLevel,
-    settingsLoadFailed,
-    settingsChanged,
-  ])
-
-  React.useEffect(() => {
     if (!quickAccessVisible && !modeMenuOpen) stopAuditionSample()
   }, [quickAccessVisible])
 
@@ -831,28 +600,6 @@ export function App({
     },
     [],
   )
-
-  const applyMode = (channel: 'left' | 'right', mode: FocusMode) => {
-    window.clearTimeout(pendingSaveTimeout.current)
-    if (channel === 'left') {
-      leftModeRef.current = mode
-      setLeftMode(mode)
-    } else {
-      rightModeRef.current = mode
-      setRightMode(mode)
-    }
-    const value: EarTunerSettings = {
-      enabled,
-      separate_channels: separateChannels,
-      left_mode: leftModeRef.current,
-      left_level: leftLevel,
-      right_mode: rightModeRef.current,
-      right_level: rightLevel,
-    }
-    latestEarTunerSettings = value
-    localStorage.setItem(STORAGE_KEYS.mode[channel], String(mode))
-    saveSettings(value)
-  }
 
   const {
     ButtonItem,
@@ -873,6 +620,7 @@ export function App({
       </div>
     )
   }
+  const { enabled, separate_channels: separateChannels } = settings.value
   return (
     <Focusable
       actionDescriptionMap={{
@@ -896,14 +644,11 @@ export function App({
             description={enabled ? 'Enabled' : 'Disabled'}
             tooltip="Enable Ear Tuner for the current audio output."
             checked={enabled}
-            onChange={(value) => {
-              setSettingsChanged(true)
-              setEnabled(value)
-            }}
+            onChange={(value) => editSettings({ enabled: value })}
           />
-          {settingsError && (
+          {settings.error && (
             <div className="sampleError" role="alert">
-              {settingsError}
+              {settings.error}
             </div>
           )}
         </PanelSection>
@@ -925,10 +670,7 @@ export function App({
             tooltip="Use different focus modes and strengths for the left and right ears."
             checked={separateChannels}
             disabled={!enabled}
-            onChange={(value) => {
-              setSettingsChanged(true)
-              setSeparateChannels(value)
-            }}
+            onChange={(value) => editSettings({ separate_channels: value })}
           />
         </PanelSection>
         <DeckyChannelControls
@@ -936,13 +678,10 @@ export function App({
           channel="left"
           name={separateChannels ? 'Left ear' : 'Both ears'}
           enabled={enabled}
-          mode={leftMode}
-          level={leftLevel}
-          onModeChange={(mode) => applyMode('left', mode)}
-          onLevelChange={(value) => {
-            setSettingsChanged(true)
-            setLeftLevel(value)
-          }}
+          mode={settings.value.left_mode}
+          level={settings.value.left_level}
+          onModeChange={(mode) => editSettings({ left_mode: mode })}
+          onLevelChange={(value) => editSettings({ left_level: value })}
         />
         {separateChannels && (
           <DeckyChannelControls
@@ -950,13 +689,10 @@ export function App({
             channel="right"
             name="Right ear"
             enabled={enabled}
-            mode={rightMode}
-            level={rightLevel}
-            onModeChange={(mode) => applyMode('right', mode)}
-            onLevelChange={(value) => {
-              setSettingsChanged(true)
-              setRightLevel(value)
-            }}
+            mode={settings.value.right_mode}
+            level={settings.value.right_level}
+            onModeChange={(mode) => editSettings({ right_mode: mode })}
+            onLevelChange={(value) => editSettings({ right_level: value })}
           />
         )}
         <PanelSection title="Help & Project">
@@ -979,4 +715,4 @@ export function App({
     </Focusable>
   )
 }
-export type { EarTunerSettings, DeckyUiComponents }
+export type { DeckyUiComponents }

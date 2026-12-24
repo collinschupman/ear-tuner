@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -148,11 +149,12 @@ beforeEach(() => {
       if (url === standaloneSettingsApiUrl && !init?.method) {
         if (settingsLoadFails) throw new Error('Settings service unavailable')
         if (settingsRequestPending) {
+          const snapshot = { ...currentSettings }
           return new Promise((resolve, reject) => {
             completePendingSettingsRead = () =>
               resolve({
                 ok: true,
-                json: async () => ({ ...currentSettings }),
+                json: async () => snapshot,
               } as Response)
             if (settingsReadRejects) {
               rejectPendingSettingsRead = () =>
@@ -168,13 +170,24 @@ beforeEach(() => {
       }
       if (url === standaloneSettingsApiUrl && init?.method === 'POST') {
         if (settingsSaveFails) throw new Error('Settings write failed')
+        const finish = (applied: boolean) => {
+          if (applied) {
+            const {
+              expected,
+              ...saved
+            }: EarTunerSettings & {
+              expected?: EarTunerSettings
+            } = JSON.parse(String(init.body))
+            currentSettings = saved
+          }
+          return { ok: applied } as Response
+        }
         if (settingsSavePending) {
           return new Promise<Response>((resolve) => {
-            completePendingSettingsSave = (applied) =>
-              resolve({ ok: applied } as Response)
+            completePendingSettingsSave = (applied) => resolve(finish(applied))
           })
         }
-        return { ok: settingsSaveResult } as Response
+        return finish(settingsSaveResult)
       }
       return { ok: true } as Response
     }),
@@ -269,6 +282,68 @@ describe('Ear Tuner frontend', () => {
     expect(screen.getByText('Disabled')).toBeTruthy()
     expect(screen.getByText('Quiet Sounds')).toBeTruthy()
     expect(screen.queryByText('Loading Ear Tuner settings...')).toBeNull()
+  })
+
+  it('only reads on mount and picks up an external disable after the Guide', async () => {
+    const { configureDeckyPersistence, DeckyPluginContent } =
+      await import('./app')
+    const set = vi.fn(async () => true)
+    configureDeckyPersistence({
+      get: async () => ({ ...currentSettings }),
+      set,
+    })
+    render(<DeckyPluginContent deckyUi={previewDeckyUi} />)
+    await screen.findByText('Enabled')
+    await new Promise((resolve) => window.setTimeout(resolve, 200))
+    expect(set).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ear Tuner Guide' }))
+    currentSettings = { ...initialSettings, enabled: false }
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Controls' }))
+    await screen.findByText('Disabled')
+    await new Promise((resolve) => window.setTimeout(resolve, 200))
+    expect(set).not.toHaveBeenCalled()
+    expect(requests).toEqual([])
+  })
+
+  it('sends Off before navigation and reports a rejected save on returning', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { DeckyPluginContent } = await import('./app')
+    render(<DeckyPluginContent deckyUi={previewDeckyUi} />)
+    await screen.findByText('Enabled')
+    settingsSavePending = true
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('checkbox', { name: /Enable Ear Tuner/ }),
+      )
+    })
+    expect(completePendingSettingsSave).toBeDefined()
+    expect(
+      JSON.parse(String(requests[requests.length - 1].init?.body)),
+    ).toEqual({
+      ...initialSettings,
+      enabled: false,
+      expected: initialSettings,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Ear Tuner Guide' }))
+    await act(async () => completePendingSettingsSave?.(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Controls' }))
+    expect(await screen.findByText('Enabled')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Settings were not confirmed',
+    )
+  })
+
+  it('ignores a late Quick Access refresh after a newer explicit edit', async () => {
+    await renderApp()
+    settingsRequestPending = true
+    rerenderQuickAccess?.(false)
+    rerenderQuickAccess?.(true)
+    await waitFor(() => expect(completePendingSettingsRead).toBeDefined())
+    fireEvent.click(screen.getByRole('checkbox', { name: /Enable Ear Tuner/ }))
+    await waitFor(() => expect(currentSettings.enabled).toBe(false))
+    await act(async () => completePendingSettingsRead?.())
+    expect(screen.getByText('Disabled')).toBeTruthy()
   })
 
   it('uses the intended defaults when settings cannot be loaded', async () => {
@@ -440,6 +515,22 @@ describe('Ear Tuner frontend', () => {
     })
   })
 
+  it('flushes the final slider value once when the panel unmounts', async () => {
+    await renderApp()
+    const slider = screen.getByRole('slider')
+    fireEvent.change(slider, { target: { value: '1' } })
+    fireEvent.change(slider, { target: { value: '3' } })
+    unmountApp?.()
+    await waitFor(() => expect(currentSettings.left_level).toBe(3))
+    const writes = requests.filter((request) => request.init?.method === 'POST')
+    expect(writes).toHaveLength(1)
+    expect(JSON.parse(String(writes[0].init?.body))).toEqual({
+      ...initialSettings,
+      left_level: 3,
+      expected: initialSettings,
+    })
+  })
+
   it('applies and persists a selected focus mode', async () => {
     const user = await renderApp()
 
@@ -601,8 +692,9 @@ describe('Ear Tuner frontend', () => {
     await user.click(screen.getByRole('button', { name: 'Return' }))
   })
 
-  it('preserves a changed mode across unmount when the next read is stale', async () => {
+  it('preserves an in-flight mode across unmount and uses its acknowledgement for the next edit', async () => {
     const user = await renderApp()
+    settingsSavePending = true
 
     await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.click(
@@ -616,6 +708,16 @@ describe('Ear Tuner frontend', () => {
     expect(
       document.querySelector('.earTunerSelectedMode strong')?.textContent,
     ).toBe('High Frequencies')
+    settingsSavePending = false
+    await act(async () => completePendingSettingsSave?.(true))
+    await user.click(screen.getByRole('checkbox', { name: /Enable Ear Tuner/ }))
+    await waitFor(() => expect(currentSettings.enabled).toBe(false))
+    expect(
+      JSON.parse(String(requests[requests.length - 1].init?.body)).expected,
+    ).toEqual({
+      ...initialSettings,
+      left_mode: 3,
+    })
   })
 
   it('restores the previous mode when the backend rejects a mode change', async () => {
@@ -977,14 +1079,6 @@ describe('Ear Tuner frontend', () => {
       .spyOn(console, 'error')
       .mockImplementation(() => undefined)
     const user = await renderApp()
-    await waitFor(() =>
-      expect(
-        requests.some(
-          (request) =>
-            request.url === '/api/ear-tuner' && request.init?.method === 'POST',
-        ),
-      ).toBe(true),
-    )
     settingsSaveFails = true
 
     await user.click(screen.getByRole('checkbox', { name: /Enable Ear Tuner/ }))
@@ -1004,11 +1098,6 @@ describe('Ear Tuner frontend', () => {
 
   it('restores Enabled when the backend rejects Disable without throwing', async () => {
     const user = await renderApp()
-    await waitFor(() =>
-      expect(requests.some((request) => request.init?.method === 'POST')).toBe(
-        true,
-      ),
-    )
     settingsSaveResult = false
     await user.click(screen.getByRole('checkbox', { name: /Enable Ear Tuner/ }))
     await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
@@ -1017,14 +1106,6 @@ describe('Ear Tuner frontend', () => {
 
   it('serializes settings writes and ignores failures superseded by a newer change', async () => {
     const user = await renderApp()
-    await waitFor(() =>
-      expect(requests.some((request) => request.init?.method === 'POST')).toBe(
-        true,
-      ),
-    )
-    const writesBefore = requests.filter(
-      (request) => request.init?.method === 'POST',
-    ).length
     settingsSavePending = true
     await user.click(screen.getByRole('button', { name: 'Change' }))
     await user.click(
@@ -1037,18 +1118,43 @@ describe('Ear Tuner frontend', () => {
     )
     expect(
       requests.filter((request) => request.init?.method === 'POST'),
-    ).toHaveLength(writesBefore + 1)
+    ).toHaveLength(1)
     settingsSavePending = false
     completePendingSettingsSave?.(false)
     await waitFor(() =>
       expect(
         requests.filter((request) => request.init?.method === 'POST'),
-      ).toHaveLength(writesBefore + 2),
+      ).toHaveLength(2),
     )
     expect(
       document.querySelector('.earTunerSelectedMode strong')?.textContent,
     ).toBe('High Frequencies')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('reloads a competing disable without replaying queued stale edits', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = await renderApp()
+    settingsSavePending = true
+    await user.click(screen.getByRole('button', { name: 'Change' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Low Frequencies' }),
+    )
+    await waitFor(() => expect(completePendingSettingsSave).toBeDefined())
+    currentSettings = { ...initialSettings, enabled: false }
+    await user.click(screen.getByRole('button', { name: 'Change' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'High Frequencies' }),
+    )
+    settingsSavePending = false
+    completePendingSettingsSave?.(false)
+
+    expect(await screen.findByText('Disabled')).toBeTruthy()
+    expect(screen.getByText('Voices')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Settings changed')
+    expect(
+      requests.filter((request) => request.init?.method === 'POST'),
+    ).toHaveLength(1)
   })
 
   it('reports sample playback errors and leaves Play available to retry', async () => {

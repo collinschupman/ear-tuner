@@ -90,13 +90,33 @@ APIs.
    stop the backend, which removes its filter nodes without changing the
    selected physical output.
 
-Settings application, recovery, and explicit lifecycle operations are serialized
-on the coordinator's event loop. Stop and uninstall prevent later health polls
-from restarting the service. Failed control updates leave persisted settings
-unchanged; the UI restores the last acknowledged settings and displays an
-explicit failure message. Frontend writes are ordered so a delayed response
-cannot overwrite a newer change. The desktop preview dispatches all plugin calls
-to one shared event loop, including calls from separate HTTP threads.
+## Shared settings
+
+The [settings controller](../src/frontend/decky/settings.ts) outlives the
+controls panel. Opening the controls, returning from the Guide, reopening Quick
+Access, and refocusing the window read settings without applying them. A late
+read cannot replace an edit made while it was pending. Local storage is a
+fallback when the coordinator cannot be reached, not a source of automatic
+writes.
+
+Only user edits schedule writes. Enable, Disable, and focus mode changes skip
+the 150 ms delay used to group strength and separate-ear changes. Leaving the
+panel flushes pending edits. One write runs at a time; edits made during it
+remain visible across panel remounts.
+
+Both Decky RPC and desktop `POST /api/ear-tuner` send the proposed profile with
+an `expected` field containing the previous six settings. The coordinator
+compares that snapshot with the saved profile under the same lock used for
+applying and persisting changes. It rejects a mismatch before touching audio or
+storage. The snapshot is never stored or sent to the native engine. Older
+callers that omit `expected` retain their unconditional write behavior.
+
+On rejection the UI reads back the confirmed profile. If another controller
+changed it, the UI displays that profile and an alert instead of replaying stale
+edits. Otherwise it rolls back rejected changes without undoing newer edits. The
+coordinator serializes updates with recovery, stop, and uninstall; the desktop
+server dispatches calls from all HTTP threads to one event loop. Stop and
+uninstall prevent later health polls from restarting the service.
 
 ## Desktop runtime flows
 
