@@ -7,8 +7,9 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from ear_tuner.desktop_server import run_desktop_server
 
@@ -39,9 +40,10 @@ class FakePlugin:
         self.applied_values.append(value)
         return self.apply_result
 
-    async def stop(self):
+    async def stop(self) -> bool:
         self.loops.append(asyncio.get_running_loop())
         self.stopped = True
+        return True
 
 
 class DesktopServerTests(unittest.TestCase):
@@ -281,6 +283,8 @@ class DesktopServerTests(unittest.TestCase):
 import http.client
 import sys
 connection = http.client.HTTPConnection("127.0.0.1", int(sys.argv[-1]), timeout=3)
+connection.request("GET", "/api/ear-tuner")
+connection.getresponse().read()
 connection.request("POST", "/api/ear-tuner", b'{"enabled":true}')
 response = connection.getresponse()
 response.read()
@@ -304,6 +308,69 @@ sys.exit(0 if response.status == 200 else 1)
                 window_command=(sys.executable, "-c", "raise SystemExit(7)"),
             )
         self.assertTrue(self.plugin.stopped)
+
+    def test_loaded_window_reopens_once_on_the_same_audio_session(self):
+        client = """
+import http.client
+import sys
+from pathlib import Path
+ports = Path(sys.argv[1])
+connection = http.client.HTTPConnection("127.0.0.1", int(sys.argv[-1]), timeout=3)
+connection.request("GET", "/api/ear-tuner")
+response = connection.getresponse()
+response.read()
+assert response.status == 200
+with ports.open("a") as stream:
+    print(sys.argv[-1], file=stream)
+attempt = len(ports.read_text().splitlines())
+sys.exit([7, int(sys.argv[2]), 0][attempt - 1])
+"""
+        for second_exit in (0, 8):
+            with self.subTest(second_exit=second_exit):
+                ports = self.root / f"ports-{second_exit}"
+                plugin = FakePlugin()
+                plugin.restore = AsyncMock(wraps=plugin.restore)
+                plugin.stop = AsyncMock(wraps=plugin.stop)
+                command = (sys.executable, "-c", client, str(ports), str(second_exit))
+                expected = (
+                    self.assertRaisesRegex(RuntimeError, "window exited with code 8")
+                    if second_exit
+                    else nullcontext()
+                )
+                with self.assertLogs("ear_tuner.desktop_server", "WARNING"), expected:
+                    run_desktop_server(
+                        str(self.root), lambda: plugin, port=0, window_command=command
+                    )
+                first, second = ports.read_text().splitlines()
+                self.assertEqual(first, second)
+                plugin.restore.assert_awaited_once()
+                plugin.stop.assert_awaited_once()
+
+    def test_window_without_settings_request_times_out_and_stops_audio(self):
+        with (
+            patch("ear_tuner.desktop_server.WINDOW_READY_TIMEOUT_SECONDS", 0),
+            self.assertRaisesRegex(RuntimeError, "window timed out loading settings"),
+        ):
+            run_desktop_server(
+                str(self.root),
+                lambda: self.plugin,
+                port=0,
+                window_command=(sys.executable, "-c", "import time; time.sleep(5)"),
+            )
+        self.assertTrue(self.plugin.stopped)
+
+    def test_shutdown_failure_is_not_a_successful_exit(self):
+        self.plugin.stop = AsyncMock(return_value=False)
+        with (
+            self.assertLogs("ear_tuner.desktop_server", "ERROR"),
+            self.assertRaisesRegex(RuntimeError, "stop.*audio"),
+        ):
+            run_desktop_server(
+                str(self.root),
+                lambda: self.plugin,
+                port=0,
+                window_command=(sys.executable, "-c", "pass"),
+            )
 
     def test_keyboard_interrupt_still_closes_server_and_stops_plugin(self):
         fake_server = Mock()

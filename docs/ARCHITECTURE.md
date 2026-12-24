@@ -120,10 +120,25 @@ uninstall prevent later health polls from restarting the service.
 
 ## Desktop runtime flows
 
-The experimental desktop hosts serve the browser UI through a Python service and
-apply settings to their native runtime over a loopback control API. They do not
-use the Decky entrypoint or Linux service script.
+The experimental desktop hosts serve the browser UI through a Python service.
+They own their native audio processes and do not use the Decky entrypoint or
+Linux service script.
 
+Desktop startup applies the saved profile without changing it if startup fails.
+After a backend restart, a failed settings apply is retried on the next health
+check without restarting a healthy backend. A confirmed edit, including Disable,
+supersedes the retry.
+
+In native window mode, a successful settings read marks the window ready. A
+nonzero exit after that point allows one replacement window on the same server
+and audio session. Each window has 30 seconds to load settings. Normal close,
+startup failure, timeout, or a second failure shuts down the host. Offline smoke
+tests never retry. Closing a browser tab does not stop a standalone browser
+server.
+
+- **Linux:** the desktop host owns a PipeWire filter with a private control
+  socket. See the
+  [EACP guide](../experiments/eacp/README.md#linux-desktop-with-pipewire).
 - **macOS:** a private Core Audio process tap captures audio sent to the default
   output. The native runtime processes it and plays it through that same output.
   The desktop service restarts the backend when the default output changes. See

@@ -270,6 +270,41 @@ class EarTunerCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.backend.apply_ear_tuner.assert_awaited_once_with(value)
         self.logger.warning.assert_called_once()
 
+    async def test_recovery_retries_only_the_unconfirmed_settings(self):
+        value = focus_settings(enabled=True, left_mode=4)
+        self.settings.getSetting.return_value = value
+        self.backend.is_healthy.side_effect = [False, True, True]
+        self.backend.apply_ear_tuner.side_effect = [False, True]
+
+        await self.audio.health_check()
+        await self.audio.health_check()
+        await self.audio.health_check()
+
+        self.service.execute.assert_awaited_once_with("start")
+        self.assertEqual(
+            self.backend.apply_ear_tuner.await_args_list,
+            [unittest.mock.call(value), unittest.mock.call(value)],
+        )
+        self.settings.setSetting.assert_not_called()
+
+    async def test_disable_supersedes_unconfirmed_recovery_after_output_change(self):
+        enabled = focus_settings(enabled=True)
+        disabled = focus_settings(enabled=False)
+        self.settings.getSetting.return_value = enabled
+        self.audio._current_output = "headphones"
+        self.backend.apply_ear_tuner.side_effect = [False, True]
+
+        await self.audio.health_check()
+        self.assertTrue(await self.audio.set_ear_tuner(disabled))
+        await self.audio.health_check()
+
+        self.service.execute.assert_awaited_once_with("start")
+        self.settings.setSetting.assert_called_once_with("ear_tuner", disabled)
+        self.assertEqual(
+            self.backend.apply_ear_tuner.await_args_list,
+            [unittest.mock.call(enabled), unittest.mock.call(disabled)],
+        )
+
     async def test_service_status_reports_output_readiness(self):
         self.service.output_ready.return_value = False
         self.backend.is_healthy.return_value = True

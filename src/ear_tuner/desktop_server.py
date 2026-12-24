@@ -1,15 +1,20 @@
 import asyncio
 import json
+import logging
 import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, Protocol, runtime_checkable
 from urllib.parse import urlparse
 
 from ear_tuner.settings import EarTunerSettings
+
+logger = logging.getLogger(__name__)
+WINDOW_READY_TIMEOUT_SECONDS = 30
 
 
 def desktop_root() -> Path:
@@ -60,18 +65,20 @@ def run_desktop_server(
         loop.close()
 
 
-def _serve_window(server: ThreadingHTTPServer, command: tuple[str, ...]) -> None:
+def _serve_window(
+    server: ThreadingHTTPServer, command: tuple[str, ...], ready: threading.Event
+) -> int:
     server.timeout = 0.2
     with subprocess.Popen(
         [*command, "--port", str(server.server_port)], start_new_session=True
     ) as window:
         try:
-            while window.poll() is None:
+            deadline = time.monotonic() + WINDOW_READY_TIMEOUT_SECONDS
+            while (code := window.poll()) is None:
+                if not ready.is_set() and time.monotonic() >= deadline:
+                    raise RuntimeError("Desktop window timed out loading settings")
                 server.handle_request()
-            if window.returncode:
-                raise RuntimeError(
-                    f"Desktop window exited with code {window.returncode}"
-                )
+            return code
         finally:
             if window.poll() is None:
                 window.terminate()
@@ -91,6 +98,7 @@ def _serve_desktop_server(
 ) -> None:
     web_root = os.path.join(script_directory, "dist-web")
     plugin = create_plugin()
+    window_ready = threading.Event()
 
     class DesktopHandler(SimpleHTTPRequestHandler):
         timeout = 5
@@ -119,12 +127,15 @@ def _serve_desktop_server(
         def do_GET(self) -> None:
             request_path = urlparse(self.path).path
             if request_path == "/api/ear-tuner":
+                # A late response must not mark the replacement window ready.
+                ready = window_ready
                 self.send_json(
                     200,
                     asyncio.run_coroutine_threadsafe(
                         plugin.get_ear_tuner(), loop
                     ).result(),
                 )
+                ready.set()
                 return
             if request_path == "/api/service-status":
                 self.send_json(
@@ -187,7 +198,15 @@ def _serve_desktop_server(
         server.daemon_threads = False
         print(f"Ear Tuner desktop UI: http://{host}:{server.server_port}/", flush=True)
         if window_command:
-            _serve_window(server, window_command)
+            code = _serve_window(server, window_command, window_ready)
+            if code and window_ready.is_set() and "--smoke" not in window_command:
+                logger.warning(
+                    "Desktop window exited with code %d; reopening controls once", code
+                )
+                window_ready = threading.Event()
+                code = _serve_window(server, window_command, window_ready)
+            if code:
+                raise RuntimeError(f"Desktop window exited with code {code}")
         else:
             server.serve_forever()
     except KeyboardInterrupt:
@@ -195,6 +214,12 @@ def _serve_desktop_server(
     finally:
         if not startup.done():
             startup.cancel()
-        if server is not None:
-            server.server_close()
-        asyncio.run_coroutine_threadsafe(plugin.stop(), loop).result()
+        try:
+            if server is not None:
+                server.server_close()
+        finally:
+            stopped = asyncio.run_coroutine_threadsafe(plugin.stop(), loop).result()
+            if not stopped:
+                logger.error("Audio service did not confirm shutdown")
+    if not stopped:
+        raise RuntimeError("Could not stop desktop audio")

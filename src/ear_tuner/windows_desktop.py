@@ -32,10 +32,8 @@ class WindowsDesktopPlugin:
         self._monitor: asyncio.Task[None] | None = None
 
     async def restore(self) -> None:
-        # Check readiness before restore can alter persisted settings on startup failure.
-        if not await self._routing.execute("start"):
+        if not await self._coordinator.start():
             raise RuntimeError(f"Audio startup failed. See {self._routing.log_path}")
-        await self._coordinator.restore()
         if not await self._routing.output_ready():
             raise RuntimeError(f"Settings restore failed. See {self._routing.log_path}")
         self._monitor = asyncio.create_task(self._monitor_audio())

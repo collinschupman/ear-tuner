@@ -49,12 +49,19 @@ class EarTunerCoordinator:
         self._current_output: str | None = None
         self._lifecycle_lock = asyncio.Lock()
         self._stopped = False
+        self._reapply_pending = False
 
     async def get_ear_tuner(self) -> EarTunerSettings:
         stored = self._settings.getSetting("ear_tuner", None)
         if stored is None:
             stored = self._settings.getSetting(LEGACY_SETTINGS_KEY, {})
         return normalize_ear_tuner(stored)
+
+    async def _apply_to_backend(self, value: EarTunerSettings) -> bool:
+        if not await self._backend.apply_ear_tuner(value):
+            return False
+        self._reapply_pending = False
+        return True
 
     async def restore(self) -> None:
         async with self._lifecycle_lock:
@@ -64,9 +71,9 @@ class EarTunerCoordinator:
     async def _restore(self) -> None:
         ear_tuner = await self.get_ear_tuner()
         self._logger.info("Ear Tuner: starting audio service")
-        if await self._audio_routing.execute(
-            "start"
-        ) and await self._backend.apply_ear_tuner(ear_tuner):
+        if await self._audio_routing.execute("start") and await self._apply_to_backend(
+            ear_tuner
+        ):
             self._current_output = await self._audio_routing.current_output()
             return
         ear_tuner["enabled"] = False
@@ -84,7 +91,7 @@ class EarTunerCoordinator:
             settings = await self.get_ear_tuner()
             if await self._audio_routing.execute(
                 "start"
-            ) and await self._backend.apply_ear_tuner(settings):
+            ) and await self._apply_to_backend(settings):
                 self._current_output = await self._audio_routing.current_output()
                 self._stopped = False
                 return True
@@ -132,14 +139,14 @@ class EarTunerCoordinator:
                 normalized["enabled"],
             )
         if not normalized["enabled"]:
-            if not await self._backend.apply_ear_tuner(normalized):
+            if not await self._apply_to_backend(normalized):
                 self._logger.warning("Could not confirm that Ear Tuner was disabled")
                 return False
             self._settings.setSetting("ear_tuner", normalized)
             if mode_changed:
                 self._logger.info("Focus mode saved while Ear Tuner is disabled")
             return True
-        if not await self._backend.apply_ear_tuner(normalized):
+        if not await self._apply_to_backend(normalized):
             self._logger.warning(
                 "Ear Tuner settings were not applied; keeping saved settings"
             )
@@ -155,7 +162,6 @@ class EarTunerCoordinator:
                 await self._health_check()
 
     async def _health_check(self) -> None:
-        ear_tuner = await self.get_ear_tuner()
         output = await self._audio_routing.current_output()
         backend_healthy = await self._backend.is_healthy()
         output_changed = (
@@ -163,22 +169,28 @@ class EarTunerCoordinator:
             and self._current_output is not None
             and output != self._current_output
         )
-        if backend_healthy and not output_changed:
-            if output is not None:
-                self._current_output = output
-            return
-        if output_changed:
-            self._logger.info(
-                "Audio output changed: %s -> %s; restarting filter",
-                self._current_output,
-                output,
-            )
-        else:
-            self._logger.warning("Backend unreachable - attempting restart")
-        if await self._audio_routing.execute(
-            "start"
-        ) and await self._backend.apply_ear_tuner(ear_tuner):
+        if output_changed or not backend_healthy:
+            if output_changed:
+                self._logger.info(
+                    "Audio output changed: %s -> %s; restarting filter",
+                    self._current_output,
+                    output,
+                )
+            else:
+                self._logger.warning("Backend unreachable - attempting restart")
+            self._reapply_pending = True
+            if not await self._audio_routing.execute("start"):
+                return
             self._current_output = output
+        elif output is not None:
+            self._current_output = output
+
+        if self._reapply_pending:
+            settings = await self.get_ear_tuner()
+            if not await self._apply_to_backend(settings):
+                self._logger.warning(
+                    "Could not restore saved audio settings; will retry"
+                )
 
     async def get_service_status(self) -> dict[str, bool]:
         return {

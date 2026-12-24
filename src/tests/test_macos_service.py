@@ -260,9 +260,8 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_desktop_stops_monitor_and_native_process(self):
         plugin = MacOSDesktopPlugin(Mock(), self.service, self.logger)
         with (
-            patch.object(self.service, "execute", AsyncMock(return_value=True)),
+            patch.object(plugin._coordinator, "start", AsyncMock(return_value=True)),
             patch.object(self.service, "output_ready", AsyncMock(return_value=True)),
-            patch.object(plugin._coordinator, "restore", AsyncMock()),
             patch.object(
                 plugin._coordinator, "stop", AsyncMock(return_value=True)
             ) as stop,
@@ -276,8 +275,7 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_desktop_reports_audio_failure_during_settings_restore(self):
         plugin = MacOSDesktopPlugin(Mock(), self.service, self.logger)
         with (
-            patch.object(self.service, "execute", AsyncMock(return_value=True)),
-            patch.object(plugin._coordinator, "restore", AsyncMock()),
+            patch.object(plugin._coordinator, "start", AsyncMock(return_value=True)),
             patch.object(self.service, "output_ready", AsyncMock(return_value=False)),
         ):
             with self.assertRaisesRegex(RuntimeError, "Settings restore failed"):
@@ -407,6 +405,23 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await asyncio.wait_for(self.service.execute("stop"), 8))
         self.assertEqual(self.children[0].returncode, -9)
         self.logger.warning.assert_called_once()
+
+    async def test_failed_initial_apply_reaps_child_without_disabling_saved_profile(
+        self,
+    ):
+        self.assertTrue(await self.service.execute("start"))
+        self.mode.write_text("bad-control")
+        settings = SettingsManager("settings", str(self.root))
+        saved = DEFAULT_EAR_TUNER | {"enabled": True, "left_mode": 4}
+        settings.setSetting("ear_tuner", saved)
+        plugin = MacOSDesktopPlugin(settings, self.service, self.logger)
+
+        with self.assertRaises(RuntimeError):
+            await plugin.restore()
+
+        self.assertIsNotNone(self.children[0].returncode)
+        settings.read()
+        self.assertEqual(settings.getSetting("ear_tuner"), saved)
 
     async def test_monitor_recovers_real_child_and_reapplies_saved_settings(self):
         self.assertTrue(await self.service.execute("start"))

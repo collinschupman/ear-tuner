@@ -95,13 +95,16 @@ def launch() -> int:
         sys.argv.append("--native-window")
     result = main()
     if result and sys.platform == "win32" and sys.stdin.isatty():
-        input("Startup failed. Check the desktop log. Press Enter to exit.")
+        input(
+            "Ear Tuner could not keep running. If playback is set to CABLE Input, "
+            "switch back to your headphones. Check the desktop log. Press Enter to exit."
+        )
     if result and sys.platform == "darwin":
         subprocess.run(
             [
                 "/usr/bin/osascript",
                 "-e",
-                'display alert "Ear Tuner could not run" message "Check system audio capture permission and ~/Library/Logs/Ear Tuner/desktop.log."',
+                'display alert "Ear Tuner could not start or stopped unexpectedly" message "Check system audio capture permission and ~/Library/Logs/Ear Tuner/desktop.log."',
             ],
             check=True,
         )

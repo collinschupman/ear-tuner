@@ -35,6 +35,17 @@ The adjacent SHA-256 file checks the inner archive. The workflow unpacks each
 build and runs `--smoke` against offline settings before upload. This checks
 that the UI renders without capturing audio, not live device routing.
 
+## Closing and recovery
+
+Minimize the window to keep listening. Closing it normally stops audio and
+quits. If the window crashes after loading settings, Ear Tuner keeps the same
+audio session and reopens the controls once. If the replacement fails, or a
+window never loads settings within 30 seconds, the host reports the error and
+shuts down. It does not install a background service.
+
+On Windows, if the host stops while playback is routed to CABLE Input, switch
+playback back to your physical headphones. Ear Tuner cannot change that route.
+
 ## Reproduce
 
 From the repository root, use CMake 3.31+, a C++20 compiler and Git. First
