@@ -31,6 +31,7 @@ audiogram or calibrated sound levels.
 - [Developer guide](docs/DEVELOPERS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Native backend and DSP](native/README.md)
+- [Opt-in SIMD compression: NEON and AVX2 vs. scalar](native/README.md#opt-in-simd-compression)
 - [Contributing](.github/CONTRIBUTING.md)
 
 Licensed under the [BSD 3-Clause License](LICENSE).

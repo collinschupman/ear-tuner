@@ -101,6 +101,8 @@ class WideDynamicRangeCompressor {
     }
 
    private:
+    friend class SimdFourBandCompressor;
+
     static float DbToLinear(float db) noexcept { return std::pow(10.0f, db * 0.05f); }
 
     float mEnvelope = 0.0f;

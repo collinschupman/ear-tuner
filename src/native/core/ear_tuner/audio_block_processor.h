@@ -35,12 +35,6 @@ inline void ProcessAudioBlock(const EarTunerControlState &control, EarTunerProce
         return;
     }
 
-    const float silenceSample = 0.0f;
-    const uint32_t leftInputStride = inputLeft ? 1u : 0u;
-    const uint32_t rightInputStride = inputRight ? 1u : 0u;
-    inputLeft = inputLeft ? inputLeft : &silenceSample;
-    inputRight = inputRight ? inputRight : &silenceSample;
-
     const bool focusEnabled = control.mFocusEnabled.load(std::memory_order_relaxed) &&
                               !control.mFocusBypassed.load(std::memory_order_relaxed);
     const auto leftMode =
@@ -55,12 +49,5 @@ inline void ProcessAudioBlock(const EarTunerControlState &control, EarTunerProce
     processor.SetFocusEnabled(focusEnabled &&
                               (leftMode != FocusMode::Off || rightMode != FocusMode::Off));
 
-    for (uint32_t sample = 0; sample < sampleCount; ++sample) {
-        StereoFrame frame = StereoFrame::FromChannels(*inputLeft, *inputRight);
-        processor.Process(frame);
-        outputLeft[sample] = frame.Left();
-        outputRight[sample] = frame.Right();
-        inputLeft += leftInputStride;
-        inputRight += rightInputStride;
-    }
+    processor.ProcessBlock({inputLeft, inputRight, outputLeft, outputRight, sampleCount});
 }

@@ -133,6 +133,87 @@ The portable core and tests can be built on non-Linux hosts. The PipeWire
 runtime is enabled only on Linux when PipeWire development files are available;
 the macOS and Windows runtimes are enabled on their respective platforms.
 
+### Opt-in SIMD compression
+
+`EAR_TUNER_ENABLE_SIMD` defaults to `OFF`. The experiment accelerates the shared
+`ProcessAudioBlock` path, not just one desktop host. It doesn't change the
+packaged Decky executable, saved profiles or audio buffer size.
+
+Each compressor needs the previous sample's envelope and gain, so adjacent
+samples can't be processed independently. Instead, the
+[SIMD compressor](../src/dsp/simd_four_band_compressor.h) updates the four
+independent frequency bands in parallel. ARM64 NEON uses one four-lane vector
+per ear. AVX2 uses one eight-lane vector, left bands first. Both use full
+division and square root, not reciprocal approximations.
+
+The scalar compressors own the state. Each block packs coefficients and
+histories on the stack and writes the updated envelopes and gains back at the
+end. Stereo linking affects the applied gains, not the independent histories.
+Crossovers, summation order, fades, gain and limiting retain the scalar
+algorithm. There is no added lookahead. `EarTunerProcessor::Process` still
+processes individual frames with the scalar implementation.
+
+Opt in on ARM64 or x86-64. Only the dispatched translation unit is compiled with
+AVX2 flags on x86-64. The processor checks CPU and OS support at construction
+and falls back to scalar if AVX2 is unavailable. The comparison test and
+benchmarks then report a skip, not a scalar-vs-scalar speedup.
+
+To reproduce on Linux or macOS, including a Steam Deck with a development
+toolchain, use a separate build directory. No live audio session is needed:
+
+```bash
+build=native/build-current/simd
+cmake -S native -B "$build" -DCMAKE_BUILD_TYPE=Release \
+  -DEAR_TUNER_ENABLE_SIMD=ON -DEAR_TUNER_BUILD_BENCHMARKS=ON
+cmake --build "$build" --parallel 2 --target test_core bench_dsp
+"$build/test_core" '[simd]' --success
+for trial in 1 2 3 4 5; do
+  "$build/bench_dsp" '[simd]' --benchmark-samples 150 --benchmark-warmup-time 150 \
+    -r xml -o "$build/simd-$trial.xml"
+done
+python3 src/native/benchmarks/report_simd.py "$build"/simd-*.xml
+```
+
+For Visual Studio, configure with `-A x64`, build with `--config Release` and
+run the executables in `Release/`. [CI](../.github/workflows/ci.yml) checks
+native execution on Linux, Windows and macOS. The run summary includes paired
+timings and the `DSP-*` artifacts contain the Catch2 XML reports (nanoseconds).
+Timings on shared runners are informational, not pass/fail thresholds. Linux
+also runs the real-time checks with SIMD off and on.
+
+**Numerical check.** The [parity test](../src/native/tests/test_core.cpp)
+compares the selected kernel with a forced scalar reference in the same binary.
+It covers 61,092 stereo frames at 44.1, 48 and 96 kHz, including irregular
+blocks, in-place buffers, missing channels, non-finite input, profile changes,
+linking, comfort, bypass and single-frame handoffs. Required peak absolute error
+is at most `1e-6` and RMS error at most `1e-7` in linear sample units. On the M1
+Pro below, both were zero for this test. That is not a guarantee of bit-exact
+results on other inputs or compilers.
+
+**Full-block measurements.** Apple M1 Pro, Apple Clang 21, Release (`-O3`), 48
+kHz stereo. Both paths process the same four-tone input at Strong. The
+independent workload uses Voices on the left and Quiet Sounds on the right. The
+linked workload uses Quiet Sounds on both sides, stereo link `0.5` and comfort
+`0.5`. Each sample runs at least half a second of synthetic audio before timing
+to settle the fades and detectors. Timings include control snapshots, state
+transfers, filters, compression, limiting and output writes.
+
+| Frames | Workload    | Scalar (us) | NEON (us) | Speedup | Trial range |
+| -----: | ----------- | ----------: | --------: | ------: | ----------: |
+|     64 | Independent |       2.640 |     1.441 |   1.83x |  1.74-1.95x |
+|     64 | Linked      |       3.178 |     1.769 |   1.80x |  1.75-1.86x |
+|    256 | Independent |      10.297 |     5.674 |   1.81x |  1.79-1.87x |
+|    256 | Linked      |      12.585 |     6.892 |   1.83x |  1.77-1.86x |
+|   1024 | Independent |      40.942 |    22.223 |   1.84x |  1.82-1.89x |
+|   1024 | Linked      |      50.017 |    26.936 |   1.86x |  1.82-1.87x |
+
+Times are medians of five Catch2 trial means (150 samples per trial, 150 ms
+warmup). Speedup is the ratio of the medians. The range shows the smallest and
+largest within-trial ratios. At 256 frames, NEON saves about 4.6-5.7 us of a
+5,333 us deadline. This measures DSP time, not end-to-end latency, power use or
+listening quality. Measure on the target hardware before opting in; these
+numbers are not Steam Deck results.
+
 ## Linux service and diagnostics
 
 The repository tracks a Linux backend executable for Decky packaging; see the

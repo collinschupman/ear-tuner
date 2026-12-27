@@ -564,6 +564,87 @@ TEST_CASE("ProcessAudioBlock bypass preserves the original stereo signal")
     REQUIRE(outputRight == inputRight);
 }
 
+#if defined(EAR_TUNER_ENABLE_SIMD)
+TEST_CASE("SIMD tracks the scalar compressor across blocks and profile changes", "[simd]")
+{
+    EarTunerProcessor native;
+    if (!native.UsesSimd()) {
+        SKIP("The CPU does not support the compiled SIMD kernel");
+    }
+    EarTunerProcessor scalar(EarTunerProcessor::BlockMode::Scalar);
+    REQUIRE_FALSE(scalar.UsesSimd());
+    EarTunerControlState control;
+    control.mFocusEnabled.store(true);
+    control.mLeftFocusLevel.store(3);
+    control.mRightFocusLevel.store(3);
+    control.mVoiceGainsDb[0].store(-3.0f);
+    control.mVoiceGainsDb[2].store(12.0f);
+    control.mOutputGain.store(1.25f);
+
+    std::array<float, 1024> left, right, expectedLeft, expectedRight;
+    uint32_t frames = 0;
+    uint32_t differingSamples = 0;
+    float peak = 0.0f;
+    double squaredError = 0.0;
+    const auto compare = [&](float actual, float expected) {
+        const float error = actual - expected;
+        differingSamples += actual != expected;
+        peak = std::max(peak, std::abs(error));
+        squaredError += static_cast<double>(error) * error;
+    };
+    for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
+        const auto play = [&](FocusMode l, FocusMode r, float link, float comfort) {
+            control.mLeftFocusMode.store(static_cast<uint8_t>(l));
+            control.mRightFocusMode.store(static_cast<uint8_t>(r));
+            control.mStereoLink.store(link);
+            control.mComfort.store(comfort);
+            for (uint32_t count : {0u, 1u, 63u, 257u, 1024u, 1024u, 1024u}) {
+                for (uint32_t i = 0; i < count; ++i) {
+                    const auto t = frames + i;
+                    left[i] = (t % 2309 < 300 ? 1.4f : 0.015f) * std::sin(t * 0.23f);
+                    right[i] = (t % 1171 < 140 ? 0.95f : 0.03f) * std::cos(t * 0.71f);
+                }
+                if (count == 257) {
+                    left[0] = std::numeric_limits<float>::quiet_NaN();
+                    right[100] = std::numeric_limits<float>::infinity();
+                }
+                const float *inLeft = count == 63 ? nullptr : left.data();
+                const float *inRight = count == 1 ? nullptr : right.data();
+                ProcessAudioBlock(control, scalar, inLeft, inRight, expectedLeft.data(),
+                                  expectedRight.data(), count, rate);
+                ProcessAudioBlock(control, native, inLeft, inRight, left.data(), right.data(),
+                                  count, rate);
+                for (uint32_t i = 0; i < count; ++i) {
+                    compare(left[i], expectedLeft[i]);
+                    compare(right[i], expectedRight[i]);
+                }
+                frames += count;
+            }
+            // Both paths must hand the current detector history back to the scalar frame API.
+            auto actual = StereoFrame::FromChannels(0.07f, -0.6f);
+            auto expected = actual;
+            native.Process(actual);
+            scalar.Process(expected);
+            compare(actual.Left(), expected.Left());
+            compare(actual.Right(), expected.Right());
+            ++frames;
+        };
+        play(FocusMode::Voices, FocusMode::HighPitch, 0.0f, 0.0f);
+        play(FocusMode::QuietSounds, FocusMode::QuietSounds, 0.75f, 0.5f);
+        play(FocusMode::Voices, FocusMode::Voices, 1.0f, 1.0f);
+        play(FocusMode::Off, FocusMode::Low, 1.0f, 0.0f);
+        control.mFocusBypassed.store(true);
+        play(FocusMode::Voices, FocusMode::Voices, 0.0f, 0.25f);
+        control.mFocusBypassed.store(false);
+        play(FocusMode::Voices, FocusMode::Voices, 0.0f, 0.25f);
+    }
+    const double rms = std::sqrt(squaredError / (2 * frames));
+    CAPTURE(frames, differingSamples, peak, rms);
+    REQUIRE(peak <= 1e-6f);
+    REQUIRE(rms <= 1e-7);
+}
+#endif
+
 TEST_CASE("Stereo link ramps toward the original level difference only for matching profiles")
 {
     EarTunerControlState control;

@@ -13,8 +13,8 @@
  *
  * Each measurement processes one block of frames, so results can be compared
  * directly against the real-time budget of frames / kSampleRate seconds
- * (5333 us for 256 frames at 48 kHz). Processor state persists between runs,
- * matching the steady-state behaviour of the audio callback.
+ * (5333 us for 256 frames at 48 kHz). State persists between iterations
+ * within each sample.
  */
 
 namespace {
@@ -156,47 +156,90 @@ TEST_CASE("EarTunerProcessor benchmarks", "[benchmark][processor]")
     (Catch::Benchmark::Chronometer meter) { benchmarkProcessor(meter, FocusMode::Voices); };
 }
 
+namespace {
+
+using BlockMode = EarTunerProcessor::BlockMode;
+
+void BenchmarkBlock(Catch::Benchmark::Chronometer meter, bool focusEnabled, uint32_t frames,
+                    bool silentInput, bool linkedComfort = false,
+                    BlockMode mode = BlockMode::Default)
+{
+    EarTunerControlState control;
+    control.mFocusEnabled.store(focusEnabled);
+    control.mLeftFocusMode.store(
+        static_cast<uint8_t>(linkedComfort ? FocusMode::QuietSounds : FocusMode::Voices));
+    control.mRightFocusMode.store(static_cast<uint8_t>(FocusMode::QuietSounds));
+    if (linkedComfort) {
+        control.mStereoLink.store(0.5f);
+        control.mComfort.store(0.5f);
+    }
+    control.mLeftFocusLevel.store(3);
+    control.mRightFocusLevel.store(3);
+    EarTunerProcessor processor(mode);
+    std::vector<float> outputLeft(frames);
+    std::vector<float> outputRight(frames);
+    const float *inputLeft = silentInput ? nullptr : LeftSignal().data();
+    const float *inputRight = silentInput ? nullptr : RightSignal().data();
+    const auto process = [&] {
+        ProcessAudioBlock(control, processor, inputLeft, inputRight, outputLeft.data(),
+                          outputRight.data(), frames, kSampleRate);
+        return outputLeft[frames - 1] + outputRight[frames - 1];
+    };
+    // Catch2 creates a fresh fixture per sample. Let the fades and detectors
+    // settle on the same signal before timing either implementation.
+    for (uint32_t i = 0; i < kSampleRate / 2; i += frames) {
+        process();
+    }
+    meter.measure(process);
+}
+
+}  // namespace
+
 TEST_CASE("ProcessAudioBlock benchmarks", "[benchmark][block]")
 {
-    const auto benchmarkBlock = [](Catch::Benchmark::Chronometer meter, bool focusEnabled,
-                                   uint32_t frames, bool silentInput, bool linkedComfort = false) {
-        EarTunerControlState control;
-        control.mFocusEnabled.store(focusEnabled);
-        control.mLeftFocusMode.store(
-            static_cast<uint8_t>(linkedComfort ? FocusMode::QuietSounds : FocusMode::Voices));
-        control.mRightFocusMode.store(static_cast<uint8_t>(FocusMode::QuietSounds));
-        if (linkedComfort) {
-            control.mStereoLink.store(0.5f);
-            control.mComfort.store(0.5f);
-        }
-        control.mLeftFocusLevel.store(3);
-        control.mRightFocusLevel.store(3);
-        EarTunerProcessor processor;
-        std::vector<float> outputLeft(frames);
-        std::vector<float> outputRight(frames);
-        const float *inputLeft = silentInput ? nullptr : LeftSignal().data();
-        const float *inputRight = silentInput ? nullptr : RightSignal().data();
-        meter.measure([&] {
-            ProcessAudioBlock(control, processor, inputLeft, inputRight, outputLeft.data(),
-                              outputRight.data(), frames, kSampleRate);
-            return outputLeft[frames - 1] + outputRight[frames - 1];
-        });
-    };
-
     for (const uint32_t frames : {64u, kBlockFrames, kMaxBlockFrames}) {
         BENCHMARK_ADVANCED(BlockName("Block, focus off", frames))
-        (Catch::Benchmark::Chronometer meter) { benchmarkBlock(meter, false, frames, false); };
+        (Catch::Benchmark::Chronometer meter) { BenchmarkBlock(meter, false, frames, false); };
 
         BENCHMARK_ADVANCED(BlockName("Block, focus on", frames))
-        (Catch::Benchmark::Chronometer meter) { benchmarkBlock(meter, true, frames, false); };
+        (Catch::Benchmark::Chronometer meter) { BenchmarkBlock(meter, true, frames, false); };
     }
 
     BENCHMARK_ADVANCED(BlockName("Block, silence"))
-    (Catch::Benchmark::Chronometer meter) { benchmarkBlock(meter, true, kBlockFrames, true); };
+    (Catch::Benchmark::Chronometer meter) { BenchmarkBlock(meter, true, kBlockFrames, true); };
 
     BENCHMARK_ADVANCED(BlockName("Block, stereo link and comfort"))
     (Catch::Benchmark::Chronometer meter)
     {
-        benchmarkBlock(meter, true, kBlockFrames, false, true);
+        BenchmarkBlock(meter, true, kBlockFrames, false, true);
     };
 }
+
+#if defined(EAR_TUNER_ENABLE_SIMD)
+TEST_CASE("Scalar and SIMD audio blocks", "[benchmark][simd]")
+{
+    if (!EarTunerProcessor().UsesSimd()) {
+        SKIP("The CPU does not support the compiled SIMD kernel");
+    }
+#if defined(__aarch64__) || defined(_M_ARM64)
+    const std::string kernel = "NEON";
+#else
+    const std::string kernel = "AVX2";
+#endif
+    for (const uint32_t frames : {64u, kBlockFrames, kMaxBlockFrames}) {
+        for (const bool linked : {false, true}) {
+            const std::string workload = linked ? " linked" : " independent";
+            BENCHMARK_ADVANCED(BlockName("Scalar" + workload, frames))
+            (Catch::Benchmark::Chronometer meter)
+            {
+                BenchmarkBlock(meter, true, frames, false, linked, BlockMode::Scalar);
+            };
+            BENCHMARK_ADVANCED(BlockName(kernel + workload, frames))
+            (Catch::Benchmark::Chronometer meter)
+            {
+                BenchmarkBlock(meter, true, frames, false, linked);
+            };
+        }
+    }
+}
+#endif

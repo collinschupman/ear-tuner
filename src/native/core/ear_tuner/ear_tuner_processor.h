@@ -10,6 +10,34 @@
 
 #include <algorithm>
 
+#if defined(EAR_TUNER_ENABLE_SIMD) && defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
+
+struct PlanarStereoBlock {
+    const float *inputLeft;
+    const float *inputRight;
+    float *outputLeft;
+    float *outputRight;
+    uint32_t frames;
+
+    template <typename ProcessFrame>
+    void Process(ProcessFrame process) const
+    {
+        const float silence = 0.0f;
+        const float *left = inputLeft ? inputLeft : &silence;
+        const float *right = inputRight ? inputRight : &silence;
+        for (uint32_t i = 0; i < frames; ++i) {
+            auto frame = StereoFrame::FromChannels(*left, *right);
+            process(frame);
+            outputLeft[i] = frame.Left();
+            outputRight[i] = frame.Right();
+            left += inputLeft ? 1 : 0;
+            right += inputRight ? 1 : 0;
+        }
+    }
+};
+
 /**
  * Processes stereo samples with independent focus settings for each channel.
  *
@@ -19,6 +47,16 @@
  */
 class EarTunerProcessor {
    public:
+    enum class BlockMode { Default, Scalar };
+
+    EarTunerProcessor() = default;
+    explicit EarTunerProcessor(BlockMode mode)
+        : mUseSimd(mode == BlockMode::Default && SimdAvailable())
+    {
+    }
+
+    bool UsesSimd() const noexcept { return mUseSimd; }
+
     /**
      * Configures per-channel focus processing and output gain.
      *
@@ -85,12 +123,63 @@ class EarTunerProcessor {
      */
     void Process(StereoFrame &input)
     {
+        ProcessFrame(input, [this](StereoFrame dry, float link) {
+            return Compressor::ProcessStereo(mLeftCompressor, mRightCompressor, dry, link);
+        });
+    }
+
+    void ProcessBlock(const PlanarStereoBlock &block)
+    {
+#if defined(EAR_TUNER_ENABLE_SIMD)
+        if (mUseSimd && block.frames != 0) {
+            ProcessSimdBlock(block);
+            return;
+        }
+#endif
+        block.Process([this](StereoFrame &frame) { Process(frame); });
+    }
+
+   private:
+    // Select once at construction, never query the CPU in the sample loop.
+    static bool SimdAvailable() noexcept
+    {
+#if !defined(EAR_TUNER_ENABLE_SIMD)
+        return false;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        return true;
+#elif defined(_MSC_VER) && defined(_M_X64)
+        int info[4];
+        __cpuid(info, 0);
+        if (info[0] < 7) {
+            return false;
+        }
+        __cpuid(info, 1);
+        constexpr int avxAndOsXsave = (1 << 28) | (1 << 27);
+        if ((info[2] & avxAndOsXsave) != avxAndOsXsave || (_xgetbv(0) & 6) != 6) {
+            return false;
+        }
+        __cpuidex(info, 7, 0);
+        return (info[1] & (1 << 5)) != 0;
+#elif defined(__x86_64__)
+        return __builtin_cpu_supports("avx2");
+#else
+        return false;
+#endif
+    }
+
+#if defined(EAR_TUNER_ENABLE_SIMD)
+    void ProcessSimdBlock(const PlanarStereoBlock &block);
+#endif
+
+    template <typename Compress>
+    void ProcessFrame(StereoFrame &input, Compress &&compress)
+    {
         // Reject non-finite samples before they enter the stateful crossovers or dry path.
         const StereoFrame dry = input.Sanitized();
         mOutputGain = Ramp(mOutputGain, mTargetOutputGain);
         mStereoLink = Ramp(mStereoLink, mTargetStereoLink);
         mComfort = Ramp(mComfort, mTargetComfort);
-        auto wet = Compressor::ProcessStereo(mLeftCompressor, mRightCompressor, dry, mStereoLink);
+        auto wet = compress(dry, mStereoLink);
         wet.SetChannels(wet.Left() * mOutputGain, wet.Right() * mOutputGain);
         const float ceiling =
             PeakLimiter::Ceiling() + mComfort * (kComfortCeiling - PeakLimiter::Ceiling());
@@ -100,7 +189,6 @@ class EarTunerProcessor {
                           Mix(dry.Right() * mOutputGain, wet.Right(), mRightMode, mRightWetMix));
     }
 
-   private:
     static constexpr float kTransitionSeconds = 0.02f;
     static constexpr float kMaximumOutputGain = 1.5f;
     static constexpr float kComfortCeiling = 0.5f;
@@ -154,6 +242,7 @@ class EarTunerProcessor {
     float mComfort = 0.0f;
     float mTargetComfort = 0.0f;
     bool mInitialized = false;
+    bool mUseSimd = SimdAvailable();
     Compressor mLeftCompressor;
     Compressor mRightCompressor;
     PeakLimiter mLeftOutputLimiter;
