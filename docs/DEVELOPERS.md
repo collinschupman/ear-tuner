@@ -6,9 +6,10 @@ the target device.
 
 ## Setup
 
-The frontend needs Node.js supported by `package.json` and pnpm 9.15.9. The
-Python code requires Python 3.10 or newer; the Windows host requires Python 3.12
-or newer. On macOS or Linux, clone the repository and install dependencies:
+The frontend needs Node.js 22.22.2 or newer in the 22.x line, or 24.15.0 or
+newer in the 24.x line, and pnpm 9.15.9. The Python code requires Python 3.10 or
+newer; the Windows host requires Python 3.12 or newer. On macOS or Linux, clone
+the repository and install dependencies:
 
 ```bash
 git clone https://github.com/collinschupman/ear-tuner.git
