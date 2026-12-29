@@ -51,6 +51,19 @@ def render(
     return y, ns, residual
 
 
+def centered_cue() -> np.ndarray:
+    rate = 48000
+    cue = np.zeros((round(0.62 * rate), 4))
+    t = np.arange(len(cue)) / rate
+    burst = np.sin(2 * np.pi * 100 * t[:2400]) * 10 ** (-2 / 20)
+    ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(240) / 240)
+    burst[:240] *= ramp
+    burst[-240:] *= ramp[::-1]
+    cue[:2400, 2] = burst
+    cue[3360:, :2] = 0.01 * np.sin(2 * np.pi * 2000 * t[: len(cue) - 3360, None])
+    return cue
+
+
 def stress(probe: Path) -> list[dict]:
     rate = 48000
     t = np.arange(round(1.25 * rate)) / rate
@@ -58,13 +71,7 @@ def stress(probe: Path) -> list[dict]:
     pan[:, :2] = np.outer(
         np.sin(2 * np.pi * 2000 * t), 10 ** (np.array([-1, -13]) / 20)
     )
-    cue = np.zeros((round(0.62 * rate), 4))
-    burst = np.sin(2 * np.pi * 100 * t[:2400]) * 10 ** (-2 / 20)
-    ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(240) / 240)
-    burst[:240] *= ramp
-    burst[-240:] *= ramp[::-1]
-    cue[:2400, 2] = burst
-    cue[3360:, :2] = 0.01 * np.sin(2 * np.pi * 2000 * t[: len(cue) - 3360, None])
+    cue = centered_cue()
     rows = []
     for policy in POLICIES:
         tone, _, _ = render(probe, pan, policy, rate, 256)

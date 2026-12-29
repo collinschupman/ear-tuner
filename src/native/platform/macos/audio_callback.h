@@ -13,7 +13,7 @@
 struct CoreAudioState {
     static constexpr uint32_t kMaximumFrames = 16384;
     EarTunerControlState mControl;
-    EarTunerProcessor mProcessor;
+    EarTunerProcessor mProcessor = EarTunerProcessor::ForPlayback(mControl);
     double mSampleRate = 48000;
     std::array<float, kMaximumFrames> mLeft{};
     std::array<float, kMaximumFrames> mRight{};

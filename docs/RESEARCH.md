@@ -23,9 +23,10 @@ soundtrack. These experiments ask what we can do within that constraint.
   SIMD save in a complete audio block?
 - [Run the experiments](#reproduce-the-studies) without an audio device.
 
-**Status:** These are offline experiments, not new features in the Decky beta or
-Desktop Preview 1. SIMD remains off by default. We have signal measurements and
-browser tests, not human listening results or target-device validation.
+**Status:** These experiments are not features in the Decky beta or Desktop
+Preview 1. The [combined playback build](#combined-playback-check) and SIMD are
+both off by default. The results below are offline signal measurements and
+browser tests, not human listening results or live playback validation.
 
 ## What did you hear?
 
@@ -337,9 +338,8 @@ levels, not measurements of headphone volume or audible clipping.
 
 The first 32-tap prototype passed the original scene but reached about -0.47
 dBFS on an 8x broadband stress check. Fast release also increased gain ripple on
-sustained bass. The revised
-[C++ limiter](../src/native/benchmarks/true_peak_limiter.h) uses fixed storage
-per ear:
+sustained bass. The revised [C++ limiter](../src/dsp/true_peak_limiter.h) uses
+fixed storage per ear:
 
 - Estimate peaks at 4x with the original samples and three 64-tap
   Blackman-windowed sinc phases. Skip interpolation only when the maximum input
@@ -397,6 +397,78 @@ reached the numerical floor near -150 dB on the 80 Hz fixture because its gain
 was nearly constant. This doesn't establish fidelity or a lack of audible
 pumping on real music.
 
+## Combined playback check
+
+Does linking the ears still help when the limiter is also recovering from a hit?
+We rendered the same stereo input through three builds of the native playback
+path, using Quiet Sounds / Strong, unity output and comfort off. The
+experimental builds link gain reduction by 80% for matching profiles and use
+adaptive lookahead. The lab measures delay with an impulse, feeds one second of
+silence before each render, then flushes and aligns the output.
+
+| Offline fixture on M1 Pro                   |    Standard | Linked / 20 frames | Linked / 64 frames |
+| ------------------------------------------- | ----------: | -----------------: | -----------------: |
+| Centered cue, first 20 ms: left/right error |    4.376 dB |           0.340 dB |           0.298 dB |
+| Same window: stereo RMS gain vs. input      |   +8.840 dB |          +8.849 dB |          +9.027 dB |
+| Highest 8x peak across 54 scenes            | +1.204 dBFS |        -2.037 dBFS |        -1.359 dBFS |
+| Highest FFmpeg peak across 54 scenes        |   +0.9 dBTP |          -2.4 dBTP |          -1.4 dBTP |
+| Scenes above -1 dB on either meter          |       54/54 |               0/54 |               0/54 |
+
+The cue was centered 20 ms after a left-only impact. Its level difference shrank
+without reducing its combined RMS in this fixture. This does not establish
+perceived location, intelligibility or a worst-case peak bound. These are the
+same synthetic scenes as the earlier studies, not new listening trials.
+
+The tradeoff is both delay and CPU time. These are median processing times over
+five M1 Pro NEON trial means for 256-frame blocks at 48 kHz, not callback
+deadlines or end-to-end latency.
+
+| Playback  | Added delay | Unmatched profiles | Matched + comfort |
+| --------- | ----------: | -----------------: | ----------------: |
+| Standard  |        0 ms |           5.429 us |          6.780 us |
+| 20 frames |    0.417 ms |          20.618 us |         20.213 us |
+| 64 frames |    1.333 ms |          79.383 us |         73.735 us |
+
+The matched benchmark sets comfort to 0.5 and uses 50% linking on standard and
+80% on both experiments. Unlike the peak checks, it does not isolate the default
+standard playback settings. The
+[build and comparison commands](../native/README.md#opt-in-spatial-playback)
+reproduce the measurements.
+
+### Can the limiter stay below half a millisecond?
+
+Yes on these fixtures, with a tradeoff. At 48 kHz, 20 frames is 0.417 ms of
+added DSP delay, not measured end-to-end latency. Simply shrinking the 64-tap
+design to 20 taps and a five-frame gain ramp missed the -1 dB target in 3/54
+scenes and all three broadband cases. At 32 taps and 32 frames the scenes
+passed, but the broadband failures remained.
+
+For a second 20-frame design, keep 32 taps and 32 frames of reduction history,
+delay the audio by 16 interpolation frames plus four frames of lookahead, and
+smooth the gain over four frames. The broadband peak reached -0.37 dBFS at 8x
+with the original -1.5 dB internal ceiling. Lowering it to -2.5 dB brought the
+worst case to -1.35 dBFS. The centered cue retained +8.85 dB of gain with 0.34
+dB left/right error.
+
+We then repeated three fixed configurations on seeds 200-211 at 44.1, 48 and 96
+kHz. Each seed produced one stereo scene through the combined playback path and
+one two-second broadband input through the isolated adaptive limiter. Both the
+8x and FFmpeg meters stayed at or below -1 dB on all 72 renders per build.
+
+| Delay at 48 kHz      | Taps / ramp | Internal ceiling | Worst new 8x peak | Recovery, short / long | 40 Hz THD+N |
+| -------------------- | ----------- | ---------------: | ----------------: | ---------------------: | ----------: |
+| 64 frames (1.333 ms) | 64 / 16     |          -1.5 dB |        -1.15 dBFS |           120 / 220 ms |   -40.98 dB |
+| 48 frames (1.000 ms) | 48 / 12     |          -1.5 dB |        -1.06 dBFS |           120 / 220 ms |   -39.67 dB |
+| 20 frames (0.417 ms) | 32 / 4      |          -2.5 dB |        -1.26 dBFS |           130 / 230 ms |   -36.01 dB |
+
+The last two columns repeat the isolated 48 kHz burst and tone tests above. The
+shortest candidate needed 1 dB more peak attenuation, took one more 10 ms window
+to recover and had a higher distortion residual. These were offline scalar
+builds on an M1 Pro. The opt-in build now supports 20 and 64 frames, defaulting
+to 64. The isolated lab keeps `adaptive` at 64 and adds `adaptive20` for the
+shorter design. The 48-frame variant was only used in the sweep. The standard
+sample limiter still adds no lookahead.
+
 ## Why vectorize bands instead of samples?
 
 A compressor needs the preceding sample's state. The four frequency bands can
@@ -408,20 +480,56 @@ Median of five trial means from the
 [SIMD experiment](https://github.com/collinschupman/ear-tuner/tree/586529562b00f635b12208da2ad994d2133e55d5),
 not the offline gain bound or speech model.
 
-| Platform             |     Independent | Linked + comfort |
-| -------------------- | --------------: | ---------------: |
-| Local M1 Pro, NEON   |   10.30 to 5.67 |    12.59 to 6.89 |
-| Hosted Linux, AVX2   |   15.80 to 7.71 |   18.91 to 10.20 |
-| Hosted Windows, AVX2 | 118.34 to 23.34 |  182.27 to 26.67 |
-| Hosted macOS, NEON   |   13.23 to 8.06 |    18.37 to 9.16 |
+| Platform           |   Independent | Linked + comfort |
+| ------------------ | ------------: | ---------------: |
+| Local M1 Pro, NEON | 10.30 to 5.67 |    12.59 to 6.89 |
+| Hosted Linux, AVX2 | 15.80 to 7.71 |   18.91 to 10.20 |
+| Hosted macOS, NEON | 13.23 to 8.06 |    18.37 to 9.16 |
 
 The
 [paired benchmark and error limits](../native/README.md#opt-in-simd-compression)
-cover state transfers, profile changes, and scalar fallback. The Windows scalar
-baseline was unusually slow and needs a physical repeat. The local savings were
-4.6-5.7 microseconds of a 5,333 microsecond deadline. Neither the
+cover state transfers, profile changes, and scalar fallback. The original hosted
+Windows timings are excluded: Catch2 3.16.0 left compiler optimization disabled
+in the MSVC benchmark source. This did not affect the app. The local savings
+were 4.6-5.7 microseconds of a 5,333 microsecond deadline. Neither the
 [hosted runs](https://github.com/collinschupman/ear-tuner/actions/runs/52139764473)
 nor these local timings measure Steam Deck battery life or output latency.
+
+### Physical hardware benchmarks
+
+These are offline Release runs of the **standard, zero-lookahead** processor
+based on
+[7a883d8](https://github.com/collinschupman/ear-tuner/tree/7a883d888ccba925dd456bd7cb4907a9cb3bee09).
+Each cell shows scalar to SIMD processing time in microseconds per stereo block
+at 48 kHz (median of five sequential trial means). Independent uses different
+profiles; linked uses matching profiles, 50% linking and 50% comfort. Only the
+M1 Pro has [20- and 64-frame playback results](#combined-playback-check).
+
+| System and kernel                      | Frames |  Independent (us) | Linked + comfort (us) |
+| -------------------------------------- | -----: | ----------------: | --------------------: |
+| Mac, M1 Pro / NEON                     |     64 |    2.639 to 1.446 |        3.260 to 1.775 |
+| Mac, M1 Pro / NEON                     |    256 |   10.454 to 5.677 |       12.941 to 7.024 |
+| Mac, M1 Pro / NEON                     |   1024 |  41.961 to 22.506 |      50.252 to 27.581 |
+| Windows, Core Ultra 9 285K / AVX2      |     64 |    2.950 to 1.758 |        4.947 to 2.103 |
+| Windows, Core Ultra 9 285K / AVX2      |    256 |   13.004 to 6.936 |       19.404 to 8.058 |
+| Windows, Core Ultra 9 285K / AVX2      |   1024 |  50.691 to 26.564 |      73.909 to 33.198 |
+| Steam Deck, AMD Custom APU 0932 / AVX2 |     64 |    6.535 to 2.806 |        8.099 to 3.457 |
+| Steam Deck, AMD Custom APU 0932 / AVX2 |    256 |  25.805 to 10.886 |      31.895 to 13.451 |
+| Steam Deck, AMD Custom APU 0932 / AVX2 |   1024 | 102.739 to 43.256 |     127.578 to 53.576 |
+
+- **Mac:** Apple Clang 21, on battery. This baseline and the later playback
+  comparison are separate runs.
+- **Windows:** MSVC 19.50, Balanced power plan, no core pinning. These results
+  use the benchmark-only fix restoring `/O2` after the Catch2 header. They
+  replace the unoptimized measurements, not the production DSP.
+- **Steam Deck:** SteamOS, GCC 16.2, plugged in with the `powersave` governor.
+- **Steam Machine:** Valve Fremont, AMD Custom CPU 1772. No confirmed timing
+  report yet. The Deck numbers above are not a substitute.
+
+Use the [paired benchmark commands](../native/README.md#opt-in-simd-compression)
+with the spatial limiter off. Compare scalar and SIMD on the same machine; power
+settings, compilers and scheduling differ across systems. These are not
+worst-case callback times or measurements under gaming load.
 
 ## Reproduce the studies
 

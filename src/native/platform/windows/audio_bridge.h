@@ -30,7 +30,7 @@ class WindowsAudioBridge {
 
    private:
     void ClearQueue() EAR_TUNER_NONBLOCKING;
-    EarTunerProcessor mProcessor;
+    EarTunerProcessor mProcessor = EarTunerProcessor::ForPlayback(mControl);
     std::array<float, kMaxFrames> mLeft{};
     std::array<float, kMaxFrames> mRight{};
     std::array<std::array<float, 2>, kCapacity> mRing{};

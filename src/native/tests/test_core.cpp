@@ -153,7 +153,6 @@ TEST_CASE("Ear Tuner bypass returns the dry signal exactly")
     REQUIRE(SelectFocusOutput(FocusMode::Voices, 0.25f, 0.75f) == 0.75f);
 }
 
-#if defined(__GNUC__) || defined(__clang__)
 TEST_CASE("PeakLimiter is transparent below its ceiling")
 {
     PeakLimiter limiter;
@@ -382,8 +381,6 @@ TEST_CASE("EarTunerProcessor does not limit the dry ear")
     REQUIRE(output.Right() == Approx(0.5f));
 }
 
-#endif
-
 TEST_CASE("ParseControlQuery accepts the versioned control endpoint")
 {
     std::string query;
@@ -567,13 +564,13 @@ TEST_CASE("ProcessAudioBlock bypass preserves the original stereo signal")
 #if defined(EAR_TUNER_ENABLE_SIMD)
 TEST_CASE("SIMD tracks the scalar compressor across blocks and profile changes", "[simd]")
 {
-    EarTunerProcessor native;
+    EarTunerControlState control;
+    auto native = EarTunerProcessor::ForPlayback(control);
     if (!native.UsesSimd()) {
         SKIP("The CPU does not support the compiled SIMD kernel");
     }
-    EarTunerProcessor scalar(EarTunerProcessor::BlockMode::Scalar);
+    auto scalar = EarTunerProcessor::ForPlayback(control, EarTunerProcessor::BlockMode::Scalar);
     REQUIRE_FALSE(scalar.UsesSimd());
-    EarTunerControlState control;
     control.mFocusEnabled.store(true);
     control.mLeftFocusLevel.store(3);
     control.mRightFocusLevel.store(3);
@@ -642,6 +639,74 @@ TEST_CASE("SIMD tracks the scalar compressor across blocks and profile changes",
     CAPTURE(frames, differingSamples, peak, rms);
     REQUIRE(peak <= 1e-6f);
     REQUIRE(rms <= 1e-7);
+}
+#endif
+
+#if defined(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
+TEST_CASE("Playback aligns dry ears and bypass with limited audio across blocks", "[spatial]")
+{
+    constexpr auto delay = EarTunerProcessor::kPlaybackDelay;
+    EarTunerControlState control;
+    auto processor = EarTunerProcessor::ForPlayback(control);
+    control.mFocusEnabled = true;
+    control.mLeftFocusMode = static_cast<uint8_t>(FocusMode::Low);
+    control.mRightFocusMode = static_cast<uint8_t>(FocusMode::Off);
+    control.mLeftFocusLevel = 0;
+    std::array<float, 257> left{}, right{};
+    for (int block = 0; block < 20; ++block) {
+        control.mFocusBypassed = block >= 8;
+        for (size_t i = 0; i < left.size(); ++i) {
+            const auto t = block * left.size() + i;
+            left[i] = static_cast<float>(t % 17) / 256;
+            right[i] = -static_cast<float>(t % 13) / 32;
+        }
+        ProcessAudioBlock(control, processor, left.data(), right.data(), left.data(), right.data(),
+                          257, kTestSampleRate);
+        for (size_t i = 0; i < left.size(); ++i) {
+            const auto t = block * left.size() + i;
+            const auto source = t < delay ? 0 : t - delay;
+            REQUIRE(left[i] == Approx(static_cast<float>(source % 17) / 256).margin(1e-7));
+            REQUIRE(right[i] == -static_cast<float>(source % 13) / 32);
+        }
+    }
+    ProcessAudioBlock(control, processor, nullptr, nullptr, left.data(), right.data(), delay,
+                      44100);
+    for (size_t i = 0; i < delay; ++i) {
+        REQUIRE(left[i] == 0);
+        REQUIRE(right[i] == 0);
+    }
+}
+
+TEST_CASE("Playback catches intersample peaks and links attenuation only for matching profiles",
+          "[spatial]")
+{
+    EarTunerControlState control;
+    auto processor = EarTunerProcessor::ForPlayback(control);
+    control.mFocusEnabled = true;
+    control.mLeftFocusLevel = 0;
+    control.mRightFocusLevel = 0;
+    bool matching = true;
+    SECTION("matching") {}
+    SECTION("different")
+    {
+        matching = false;
+        control.mRightFocusMode = static_cast<uint8_t>(FocusMode::Low);
+    }
+    std::array<float, 1024> left, right;
+    for (int block = 0; block < 10; ++block) {
+        // A quarter-rate sine shifted by pi/4 has peaks sqrt(2) times its samples.
+        for (size_t i = 0; i < left.size(); ++i) {
+            left[i] = i % 4 < 2 ? 0.83f : -0.83f;
+            right[i] = 0.1f;
+        }
+        ProcessAudioBlock(control, processor, left.data(), right.data(), left.data(), right.data(),
+                          1024, kTestSampleRate);
+    }
+    const float gain = std::abs(left.back()) / 0.83f;
+    REQUIRE(std::hypot(left[1022], left[1023]) <= PeakLimiter::Ceiling());
+    const float expectedPeak = EarTunerProcessor::kPlaybackDelay == 20 ? 0.750f : 0.841f;
+    REQUIRE(std::hypot(left[1022], left[1023]) == Approx(expectedPeak).margin(0.01f));
+    REQUIRE(right.back() == Approx(0.1f * (matching ? 0.2f + 0.8f * gain : 1.0f)).margin(1e-5));
 }
 #endif
 

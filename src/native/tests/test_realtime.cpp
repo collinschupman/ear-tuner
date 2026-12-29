@@ -33,7 +33,7 @@ bool CheckProcessing()
         right[sample] = 0.01f * std::cos(sample * 0.13f);
     }
     EarTunerControlState control;
-    EarTunerProcessor processor;
+    auto processor = EarTunerProcessor::ForPlayback(control);
     for (uint8_t leftMode = 0; leftMode <= 4; ++leftMode) {
         for (uint8_t rightMode = 0; rightMode <= 4; ++rightMode) {
             for (uint8_t leftLevel = 0; leftLevel <= 3; ++leftLevel) {

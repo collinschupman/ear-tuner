@@ -133,6 +133,55 @@ The portable core and tests can be built on non-Linux hosts. The PipeWire
 runtime is enabled only on Linux when PipeWire development files are available;
 the macOS and Windows runtimes are enabled on their respective platforms.
 
+### Opt-in spatial playback
+
+`EAR_TUNER_ENABLE_SPATIAL_LIMITER` defaults to `OFF`. Enabling it builds the
+Core Audio, WASAPI or PipeWire host with adaptive true-peak limiting on the
+focused signal. Matching non-Off modes and strengths start with 80% gain
+linking; the existing stereo-link tuning control still works. Mismatched
+profiles ramp back to independent gains. No audio is mixed between ears.
+
+With the experiment enabled, `EAR_TUNER_SPATIAL_DELAY_FRAMES` selects 64
+(default, 1.333 ms at 48 kHz) or 20 (0.417 ms). The shorter preset uses a lower
+internal ceiling and showed more distortion on the 40 Hz test. These delays are
+not end-to-end latency. Standard playback adds no lookahead.
+
+Both channels, including dry ears and bypass, start with the selected number of
+silent frames. Output gain, fades and link changes stay aligned with the delayed
+audio. Dry audio is not limited. This experiment does not change saved settings
+or install a packaged backend.
+
+To [compare the builds](../docs/RESEARCH.md#combined-playback-check) without
+opening an audio device, use the
+[lab prerequisites](../docs/RESEARCH.md#reproduce-the-studies) and run from the
+repository root:
+
+```bash
+for delay in 0 20 64; do
+  build=native/build-current/playback-$delay
+  preset=(-DEAR_TUNER_ENABLE_SPATIAL_LIMITER=OFF)
+  if [ "$delay" != 0 ]; then
+    preset=(-DEAR_TUNER_ENABLE_SPATIAL_LIMITER=ON -DEAR_TUNER_SPATIAL_DELAY_FRAMES="$delay")
+  fi
+  cmake -S native -B "$build" -DCMAKE_BUILD_TYPE=Release \
+    -DEAR_TUNER_BUILD_BENCHMARKS=ON -DEAR_TUNER_ENABLE_SIMD=ON \
+    "${preset[@]}"
+  cmake --build "$build" --config Release --parallel 2
+  ctest --test-dir "$build" -C Release --output-on-failure --timeout 120
+done
+for delay in 20 64; do
+  python src/native/benchmarks/peak_lab.py native/build-current/playback-0/dsp_lab \
+    "tmp/playback-$delay" --compare-playback "native/build-current/playback-$delay/dsp_lab"
+done
+```
+
+For Visual Studio use `-A x64` and the `Release/dsp_lab.exe` in each build. The
+comparison measures each build's delay with an impulse, prints the centered
+cue's level error and gain and writes `playback.csv` with paired 8x and FFmpeg
+peak measurements. For CPU timings, run the five trials below in each already
+configured directory, one at a time. The experimental linked workload uses 0.8
+link rather than the standard benchmark's 0.5.
+
 ### Opt-in SIMD compression
 
 `EAR_TUNER_ENABLE_SIMD` defaults to `OFF`. The experiment accelerates the shared

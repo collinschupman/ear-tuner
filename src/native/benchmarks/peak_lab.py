@@ -1,4 +1,4 @@
-"""Compare the shipping sample limiter and two delayed, oversampled candidates."""
+"""Compare the shipping sample limiter and delayed, oversampled candidates."""
 
 import argparse
 from pathlib import Path
@@ -11,7 +11,7 @@ from scipy.signal import firwin, resample_poly
 from spatial_lab import db, loudness
 
 RATES = (44100, 48000, 96000)
-DELAYS = {"sample": 0, "lookahead": 64, "adaptive": 64}
+DELAYS = {"sample": 0, "lookahead": 64, "adaptive": 64, "adaptive20": 20}
 PROBE_MS = (20, 50, 100, 200, 500)
 # An independent Kaiser reconstruction filter, not the native detector.
 REFERENCE = firwin(513, 1 / 8, window=("kaiser", 9))
@@ -159,7 +159,8 @@ def plot_recovery(path: Path, bursts: list[dict]) -> None:
         for mode, color, style, label in (
             ("sample", "#5c6474", "s--", "Sample peak"),
             ("lookahead", "#106598", "o-", "True peak / fixed"),
-            ("adaptive", "#ae4621", "^-", "True peak / adaptive"),
+            ("adaptive", "#ae4621", "^-", "Adaptive / 64 frames"),
+            ("adaptive20", "#287846", "d-", "Adaptive / 20 frames"),
         ):
             ax.plot(
                 PROBE_MS,
@@ -179,12 +180,89 @@ def plot_recovery(path: Path, bursts: list[dict]) -> None:
     fig.savefig(path, dpi=160)
 
 
+def playback_delay(probe: Path) -> int:
+    impulse = np.zeros((128, 2))
+    impulse[0, 0] = 0.01
+    samples, _ = native(probe, impulse, "playback", 48000, 64)
+    active = np.flatnonzero(samples.reshape(impulse.shape)[:, 0])
+    if not len(active) or active[0] not in (0, 20, 64):
+        raise ValueError(f"{probe}: unexpected playback impulse response")
+    return int(active[0])
+
+
+def playback(
+    probe: Path, stems: np.ndarray, rate: int, block: int, delay: int
+) -> np.ndarray:
+    stems = stems.astype(np.float32)
+    mix = stems[:, :2] + stems[:, 2:]
+    padded = np.pad(mix, ((0, delay), (0, 0)))
+    samples, _ = native(probe, padded, "playback", rate, block)
+    audio = samples.reshape(padded.shape)
+    if np.any(audio[:delay]):
+        raise ValueError(f"{probe}: expected {delay} frames of startup silence")
+    return audio[delay:]
+
+
+def compare_playback(standard: Path, spatial: Path, out: Path) -> None:
+    """Measure the two native playback builds, not the isolated limiter kernels."""
+    rows = []
+    spatial_delay = playback_delay(spatial)
+    if playback_delay(standard) != 0 or spatial_delay == 0:
+        raise ValueError(
+            "expected standard then spatial playback; check the build flags"
+        )
+    for name, probe, delay in (
+        ("standard", standard, 0),
+        ("spatial", spatial, spatial_delay),
+    ):
+        stems = spatial_lab.centered_cue()
+        cue = playback(probe, stems, 48000, 257, delay)[3360:4320]
+        error = abs(spatial_lab.ild(cue))
+        gain = db(rms(cue) / rms(stems[3360:4320, :2]))
+        print(
+            f"{name} ({delay} frames): center error {error:.3f} dB, cue gain {gain:+.3f} dB"
+        )
+        for rate in RATES:
+            for i, seed in enumerate(range(100, 118)):
+                block = (64, 257, 1024)[i % 3]
+                audio = playback(
+                    probe, spatial_lab.scene(seed, rate)[0], rate, block, delay
+                )
+                rows.append(
+                    dict(
+                        build=name,
+                        rate=rate,
+                        seed=seed,
+                        block=block,
+                        delay_frames=delay,
+                        peak_8x_dbfs=peak8(audio),
+                        ebu_dbtp=loudness(audio, rate)[1],
+                    )
+                )
+        scenes = [r for r in rows if r["build"] == name]
+        for meter in ("peak_8x_dbfs", "ebu_dbtp"):
+            values = [r[meter] for r in scenes]
+            print(
+                f"{name}: {meter} max {max(values):.3f}, {sum(v > -1 for v in values)}/{len(values)} above -1 dB"
+            )
+    save(out / "playback.csv", rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("probe", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument(
+        "--compare-playback",
+        type=Path,
+        metavar="SPATIAL_PROBE",
+        help="compare standard and opt-in playback builds instead of isolated limiters",
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.compare_playback:
+        compare_playback(args.probe, args.compare_playback, args.out)
+        return
     peaks, bursts, tones = [], [], []
     for rate in RATES:
         for i, seed in enumerate(range(100, 118)):

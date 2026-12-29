@@ -17,6 +17,8 @@ TEST_CASE("Windows bridge preserves dry stereo samples and ring ordering", "[win
         input[i * 2 + 1] = -input[i * 2];
     }
     REQUIRE(bridge->Capture(input.data(), 1440));
+    input.insert(input.begin(), 2 * EarTunerProcessor::kPlaybackDelay, 0.0f);
+    input.resize(4 * 960, 0.0f);
     std::vector<float> output(960);
     REQUIRE(bridge->Render(output.data(), 480));
     REQUIRE(std::equal(output.begin(), output.end(), input.begin()));
@@ -24,7 +26,7 @@ TEST_CASE("Windows bridge preserves dry stereo samples and ring ordering", "[win
     for (int i = 0; i < 500; ++i) {
         REQUIRE(bridge->Capture(nullptr, 480));
         REQUIRE(bridge->Render(output.data(), 480));
-        if (i < 2) {
+        if (i < 3) {
             REQUIRE(std::equal(output.begin(), output.end(), input.begin() + (i + 1) * 960));
         } else {
             REQUIRE(std::all_of(output.begin(), output.end(), [](float x) { return x == 0; }));
@@ -49,7 +51,7 @@ TEST_CASE("Windows bridge uses the shared DSP without swapping channels", "[wind
         input[i * 2] = left[i];
         input[i * 2 + 1] = right[i];
     }
-    EarTunerProcessor reference;
+    auto reference = EarTunerProcessor::ForPlayback(bridge->mControl);
     ProcessAudioBlock(bridge->mControl, reference, left.data(), right.data(), left.data(),
                       right.data(), 1440, 48000);
     REQUIRE(bridge->Capture(input.data(), 1440));
@@ -91,7 +93,8 @@ TEST_CASE("Windows bridge primes and recovers after queue discontinuities", "[wi
     REQUIRE(bridge->mBufferedFrames.load() == 0);
     REQUIRE(bridge->Capture(nullptr, WindowsAudioBridge::kMaxFrames));
     REQUIRE(bridge->Capture(nullptr, WindowsAudioBridge::kMaxFrames));
-    REQUIRE(bridge->Capture(nullptr, 480));
+    std::fill_n(output.begin(), 960, 0.25f);
+    REQUIRE(bridge->Capture(output.data(), 480));
     REQUIRE(bridge->mOverflows.load() == 1);
     REQUIRE(bridge->mBufferedFrames.load() == 480);
     bridge->Discontinuity();
@@ -99,6 +102,7 @@ TEST_CASE("Windows bridge primes and recovers after queue discontinuities", "[wi
     REQUIRE(bridge->mBufferedFrames.load() == 0);
     REQUIRE(bridge->Capture(nullptr, 1440));
     REQUIRE(bridge->Render(output.data(), 480));
+    REQUIRE(std::all_of(output.begin(), output.begin() + 960, [](float x) { return x == 0; }));
     REQUIRE_FALSE(bridge->mBufferError.load());
 }
 

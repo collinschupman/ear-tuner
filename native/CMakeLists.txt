@@ -69,6 +69,26 @@ target_include_directories(
 )
 target_link_libraries(ear_tuner_core PUBLIC ear_tuner_dsp ear_tuner_realtime)
 
+option(EAR_TUNER_ENABLE_SPATIAL_LIMITER
+       "Use linked compression and adaptive lookahead for playback" OFF
+)
+set(EAR_TUNER_SPATIAL_DELAY_FRAMES
+    "64"
+    CACHE STRING
+          "Spatial limiter delay: 20 (low latency) or 64 (long lookahead)"
+)
+set_property(CACHE EAR_TUNER_SPATIAL_DELAY_FRAMES PROPERTY STRINGS 20 64)
+if(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
+  if(NOT EAR_TUNER_SPATIAL_DELAY_FRAMES MATCHES "^(20|64)$")
+    message(FATAL_ERROR "EAR_TUNER_SPATIAL_DELAY_FRAMES must be 20 or 64")
+  endif()
+  target_compile_definitions(
+    ear_tuner_core
+    PUBLIC EAR_TUNER_ENABLE_SPATIAL_LIMITER=1
+           EAR_TUNER_SPATIAL_DELAY_FRAMES=${EAR_TUNER_SPATIAL_DELAY_FRAMES}
+  )
+endif()
+
 option(EAR_TUNER_ENABLE_SIMD "Experiment with NEON or AVX2 band compression"
        OFF
 )

@@ -6,9 +6,15 @@
 #include "dsp/peak_limiter.h"
 #include "dsp/stereo_frame.h"
 #include "dsp/wide_dynamic_range_compressor.h"
-#include "ear_tuner/focus_types.h"
+#include "ear_tuner/control_state.h"
 
 #include <algorithm>
+
+#if defined(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
+#include "dsp/true_peak_limiter.h"
+
+#include <optional>
+#endif
 
 #if defined(EAR_TUNER_ENABLE_SIMD) && defined(_MSC_VER) && defined(_M_X64)
 #include <intrin.h>
@@ -57,6 +63,35 @@ class EarTunerProcessor {
 
     bool UsesSimd() const noexcept { return mUseSimd; }
 
+#if defined(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
+    static constexpr size_t kPlaybackDelay = EAR_TUNER_SPATIAL_DELAY_FRAMES;
+#else
+    static constexpr size_t kPlaybackDelay = 0;
+#endif
+
+    // Called before streaming. Lab references retain the zero-delay sample limiter.
+    static EarTunerProcessor ForPlayback(EarTunerControlState &control,
+                                         BlockMode mode = BlockMode::Default)
+    {
+        EarTunerProcessor processor(mode);
+#if defined(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
+        control.mStereoLink.store(0.8f);
+        processor.mLookahead.emplace();
+#else
+        (void)control;
+#endif
+        return processor;
+    }
+
+    void ClearLookahead() noexcept
+    {
+#if defined(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
+        if (mLookahead && mSampleRate > 0.0f && std::isfinite(mSampleRate)) {
+            mLookahead->Reset(mSampleRate);
+        }
+#endif
+    }
+
     /**
      * Configures per-channel focus processing and output gain.
      *
@@ -83,7 +118,10 @@ class EarTunerProcessor {
             mLeftOutputLimiter.SetSampleRate(sampleRate, releaseSpeed, comfort);
             mRightOutputLimiter.SetSampleRate(sampleRate, releaseSpeed, comfort);
             mTargetComfort = comfort;
-            mSampleRate = sampleRate;
+            if (sampleRate != mSampleRate) {
+                mSampleRate = sampleRate;
+                ClearLookahead();
+            }
             mTransitionRate = 1.0f / (sampleRate * kTransitionSeconds);
         }
         mTargetOutputGain = std::clamp(outputGain, 0.0f, kMaximumOutputGain);
@@ -183,10 +221,21 @@ class EarTunerProcessor {
         wet.SetChannels(wet.Left() * mOutputGain, wet.Right() * mOutputGain);
         const float ceiling =
             PeakLimiter::Ceiling() + mComfort * (kComfortCeiling - PeakLimiter::Ceiling());
+        mLeftWetMix = Ramp(mLeftWetMix, SelectFocusOutput(mLeftMode, 0.0f, mTargetWetMix));
+        mRightWetMix = Ramp(mRightWetMix, SelectFocusOutput(mRightMode, 0.0f, mTargetWetMix));
+        const auto original =
+            StereoFrame::FromChannels(dry.Left() * mOutputGain, dry.Right() * mOutputGain);
+#if defined(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
+        if (mLookahead) {
+            input = mLookahead->Process(original, wet.Sanitized(), mLeftWetMix, mRightWetMix,
+                                        mStereoLink, ceiling);
+            return;
+        }
+#endif
         wet = PeakLimiter::ProcessStereo(mLeftOutputLimiter, mRightOutputLimiter, wet, mStereoLink,
                                          ceiling);
-        input.SetChannels(Mix(dry.Left() * mOutputGain, wet.Left(), mLeftMode, mLeftWetMix),
-                          Mix(dry.Right() * mOutputGain, wet.Right(), mRightMode, mRightWetMix));
+        input.SetChannels(Mix(original.Left(), wet.Left(), mLeftWetMix),
+                          Mix(original.Right(), wet.Right(), mRightWetMix));
     }
 
     static constexpr float kTransitionSeconds = 0.02f;
@@ -219,14 +268,52 @@ class EarTunerProcessor {
         return std::max(target, current - mTransitionRate);
     }
 
-    float Mix(float dry, float wet, FocusMode mode, float &mix) const
+    static float Mix(float dry, float wet, float mix)
     {
-        mix = Ramp(mix, SelectFocusOutput(mode, 0.0f, mTargetWetMix));
         if (mix == 0.0f) {
             return dry;
         }
         return mix == 1.0f ? wet : dry + (wet - dry) * mix;
     }
+
+#if defined(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
+    struct Lookahead {
+        // Delay the mix and link with the audio so control changes stay sample-aligned.
+        struct Frame {
+            StereoFrame dry, wet;
+            float leftMix, rightMix, link, ceiling;
+        };
+        std::array<Frame, kPlaybackDelay> mFrames{};
+        size_t mNext = 0;
+        TruePeakLimiter<kPlaybackDelay> mLeft{48000.0f, true}, mRight{48000.0f, true};
+
+        void Reset(float rate) noexcept
+        {
+            mFrames = {};
+            mNext = 0;
+            mLeft.Reset(rate, true);
+            mRight.Reset(rate, true);
+        }
+
+        StereoFrame Process(StereoFrame dry, StereoFrame wet, float leftMix, float rightMix,
+                            float link, float ceiling) noexcept
+        {
+            // Scale only the detector, preserving the comfort ceiling and the dry signal.
+            const float scale = PeakLimiter::Ceiling() / ceiling;
+            const float left = mLeft.UpdateGain(wet.Left() * scale);
+            const float right = mRight.UpdateGain(wet.Right() * scale);
+            auto out = mFrames[mNext];
+            mFrames[mNext] = {dry, wet, leftMix, rightMix, link, ceiling};
+            mNext = (mNext + 1) % kPlaybackDelay;
+            out.wet.ApplyLinkedGains(left, right, out.link);
+            const float l = std::clamp(out.wet.Left(), -out.ceiling, out.ceiling);
+            const float r = std::clamp(out.wet.Right(), -out.ceiling, out.ceiling);
+            return StereoFrame::FromChannels(Mix(out.dry.Left(), l, out.leftMix),
+                                             Mix(out.dry.Right(), r, out.rightMix));
+        }
+    };
+    std::optional<Lookahead> mLookahead;
+#endif
 
     FocusMode mLeftMode = FocusMode::Off;
     FocusMode mRightMode = FocusMode::Off;

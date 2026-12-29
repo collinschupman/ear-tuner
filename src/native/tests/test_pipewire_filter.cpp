@@ -109,6 +109,16 @@ TEST_CASE("PipeWire ingress honors stereo chunk offsets and clamps sizes to capa
     spa_buffer buffer{};
     buffer.n_datas = planes.size();
     buffer.datas = planes.data();
+    const auto prime = [&](uint32_t rate, uint32_t frames) {
+        std::array<float, 4> l{}, r{};
+        for (size_t i = 0; i < EarTunerProcessor::kPlaybackDelay; i += frames) {
+            REQUIRE(ProcessIngressBuffer(state, buffer, rate) == frames);
+            REQUIRE(ReadProcessedAudio(state, l.data(), r.data(), frames));
+            CHECK(l == std::array<float, 4>{});
+            CHECK(r == std::array<float, 4>{});
+        }
+    };
+    prime(44100, 4);
     REQUIRE(ProcessIngressBuffer(state, buffer, 44100));
     std::array<float, 4> outputLeft{};
     std::array<float, 4> outputRight{};
@@ -119,6 +129,7 @@ TEST_CASE("PipeWire ingress honors stereo chunk offsets and clamps sizes to capa
     chunks[0].size = sizeof(float) * 2;
     chunks[1].flags = SPA_CHUNK_FLAG_EMPTY;
     planes[1].data = nullptr;
+    prime(48000, 2);
     REQUIRE(ProcessIngressBuffer(state, buffer, 48000));
     std::array<float, 2> shortLeft{};
     std::array<float, 2> shortRight{};

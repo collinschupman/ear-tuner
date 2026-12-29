@@ -44,7 +44,7 @@ struct AudioState {
     /** Shared settings read by the DSP callback. */
     EarTunerControlState mControl;
     /** Stateful DSP processor used by the ingress callback. */
-    EarTunerProcessor mProcessor;
+    EarTunerProcessor mProcessor = EarTunerProcessor::ForPlayback(mControl);
     /** Negotiated ingress rate; zero until a format is available. */
     std::atomic<uint32_t> mIngressSampleRate{0};
     /** Lock-free counters sampled by diagnostics outside the audio thread. */

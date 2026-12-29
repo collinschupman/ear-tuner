@@ -4,6 +4,7 @@
 
 void WindowsAudioBridge::ClearQueue() EAR_TUNER_NONBLOCKING
 {
+    mProcessor.ClearLookahead();
     mRead = 0;
     mQueued = 0;
     mRenderRate.store(static_cast<float>(kSampleRate), std::memory_order_relaxed);

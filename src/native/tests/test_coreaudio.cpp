@@ -35,9 +35,14 @@ TEST_CASE("Core Audio sends stereo DSP output to the selected endpoint", "[corea
     std::array<float, 4> output{};
     Buffers<1> destination;
     destination.mBuffers[0] = {2, sizeof(output), output.data()};
+    for (size_t i = 0; i < EarTunerProcessor::kPlaybackDelay; i += 2) {
+        ProcessCoreAudio(0, nullptr, source.List(), nullptr, destination.List(), nullptr,
+                         state.get());
+        CHECK(output == std::array<float, 4>{});
+    }
     ProcessCoreAudio(0, nullptr, source.List(), nullptr, destination.List(), nullptr, state.get());
     CHECK_FALSE(state->mBufferError.load());
-    CHECK(state->mCallbacks.load() == 1);
+    CHECK(state->mCallbacks.load() == 1 + EarTunerProcessor::kPlaybackDelay / 2);
     CHECK(output == input);
 }
 
@@ -55,6 +60,12 @@ TEST_CASE("Core Audio handles planar input and output buffers", "[coreaudio]")
     Buffers<2> destination;
     destination.mBuffers[0] = {1, sizeof(outputLeft), outputLeft.data()};
     destination.mBuffers[1] = {1, sizeof(outputRight), outputRight.data()};
+    for (size_t i = 0; i < EarTunerProcessor::kPlaybackDelay; i += 2) {
+        ProcessCoreAudio(0, nullptr, source.List(), nullptr, destination.List(), nullptr,
+                         state.get());
+        CHECK(outputLeft == std::array<float, 2>{});
+        CHECK(outputRight == std::array<float, 2>{});
+    }
     ProcessCoreAudio(0, nullptr, source.List(), nullptr, destination.List(), nullptr, state.get());
     CHECK_FALSE(state->mBufferError.load());
     CHECK(outputLeft == left);
@@ -191,7 +202,11 @@ TEST_CASE("Core Audio remains stereo-isolated during concurrent control updates"
     for (int block = 0; block < 5000; ++block) {
         ProcessCoreAudio(0, nullptr, source.List(), nullptr, destination.List(), nullptr,
                          state.get());
-        valid = valid && outputRight == right &&
+        auto expectedRight = right;
+        if (block == 0) {
+            std::fill_n(expectedRight.begin(), EarTunerProcessor::kPlaybackDelay, 0.0f);
+        }
+        valid = valid && outputRight == expectedRight &&
                 std::all_of(outputLeft.begin(), outputLeft.end(),
                             [](float value) { return std::isfinite(value); });
     }
@@ -213,7 +228,7 @@ TEST_CASE("Core Audio matches the portable processor across layouts rates and bl
                 CAPTURE(planarInput, planarOutput, rate);
                 auto state = std::make_unique<CoreAudioState>();
                 state->mSampleRate = rate;
-                EarTunerProcessor referenceProcessor;
+                auto referenceProcessor = EarTunerProcessor::ForPlayback(state->mControl);
                 for (uint32_t frames :
                      {1u, 2u, 7u, 128u, 255u, 256u, 1024u, 4096u, 16383u, 16384u}) {
                     CAPTURE(frames);

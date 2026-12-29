@@ -1,6 +1,6 @@
+#include "dsp/true_peak_limiter.h"
 #include "ear_tuner/audio_block_processor.h"
 #include "speech_features.h"
-#include "true_peak_limiter.h"
 
 #include <algorithm>
 #include <array>
@@ -137,15 +137,54 @@ struct Timing {
     size_t frames = 0;
 };
 
-Timing Spatial(size_t rate, size_t block, float link, float bound)
+void ConfigureQuiet(EarTunerControlState &control)
 {
-    const auto sampleRate = static_cast<float>(rate);
-    EarTunerControlState control;
     control.mFocusEnabled = true;
     control.mLeftFocusMode = static_cast<uint8_t>(kMode);
     control.mRightFocusMode = static_cast<uint8_t>(kMode);
     control.mLeftFocusLevel = kLevel;
     control.mRightFocusLevel = kLevel;
+}
+
+Timing Playback(size_t rate, size_t block)
+{
+    EarTunerControlState control;
+    ConfigureQuiet(control);
+    auto processor = EarTunerProcessor::ForPlayback(control);
+    std::vector<std::array<float, 2>> frames(block);
+    std::vector<float> left(block), right(block);
+    Timing timing;
+    for (size_t pre = rate;;) {
+        const auto n = pre ? std::min(pre, block) : Read(frames.data(), block);
+        if (!n) {
+            return timing;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            left[i] = frames[i][0];
+            right[i] = frames[i][1];
+        }
+        const auto start = Clock::now();
+        ProcessAudioBlock(control, processor, left.data(), right.data(), left.data(), right.data(),
+                          static_cast<uint32_t>(n), static_cast<float>(rate));
+        const auto elapsed = Clock::now() - start;
+        if (pre) {
+            pre -= n;
+            continue;
+        }
+        timing.elapsed += elapsed;
+        timing.frames += n;
+        for (size_t i = 0; i < n; ++i) {
+            frames[i] = {left[i], right[i]};
+        }
+        Write(frames.data(), n);
+    }
+}
+
+Timing Spatial(size_t rate, size_t block, float link, float bound)
+{
+    const auto sampleRate = static_cast<float>(rate);
+    EarTunerControlState control;
+    ConfigureQuiet(control);
     control.mStereoLink = link;
     EarTunerProcessor reference(EarTunerProcessor::BlockMode::Scalar);
     SpatialProcessor traced(sampleRate, link, bound);
@@ -340,6 +379,9 @@ int main(int argc, char **argv)
             timing = Speech();
         } else if (argc == 2 && std::string(argv[1]) == "dialogue") {
             timing = Dialogue();
+        } else if (argc == 4 && std::string(argv[1]) == "playback") {
+            timing =
+                Playback(Number<size_t>(argv[2], 16000, 96000), Number<size_t>(argv[3], 1, 1024));
         } else if (argc == 6 && std::string(argv[1]) == "peaks") {
             const size_t rate = Number<size_t>(argv[2], 16000, 96000);
             const size_t block = Number<size_t>(argv[3], 1, 1024);
@@ -353,9 +395,12 @@ int main(int argc, char **argv)
                 timing = Peaks(rate, block, source == "quiet", reference);
             } else if (policy == "lookahead" || policy == "adaptive") {
                 timing = Peaks(rate, block, source == "quiet",
-                               TruePeakLimiter(static_cast<float>(rate), policy == "adaptive"));
+                               TruePeakLimiter<64>(static_cast<float>(rate), policy == "adaptive"));
+            } else if (policy == "adaptive20") {
+                timing = Peaks(rate, block, source == "quiet",
+                               TruePeakLimiter<20>(static_cast<float>(rate), true));
             } else {
-                throw std::runtime_error("expected sample, lookahead or adaptive");
+                throw std::runtime_error("expected sample, lookahead, adaptive or adaptive20");
             }
         } else if (argc == 6 && std::string(argv[1]) == "spatial") {
             const size_t rate = Number<size_t>(argv[2], 16000, 96000);
@@ -371,8 +416,9 @@ int main(int argc, char **argv)
             }
         } else {
             throw std::runtime_error(
-                "usage: dsp_lab speech | dialogue | spatial RATE BLOCK fixed|bound VALUE | "
-                "peaks RATE BLOCK direct|quiet sample|lookahead|adaptive");
+                "usage: dsp_lab speech | dialogue | playback RATE BLOCK | "
+                "spatial RATE BLOCK fixed|bound VALUE | "
+                "peaks RATE BLOCK direct|quiet sample|lookahead|adaptive|adaptive20");
         }
         if (!timing.frames || std::fflush(stdout)) {
             throw std::runtime_error("missing samples or output failure");

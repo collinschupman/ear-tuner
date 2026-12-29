@@ -1,6 +1,11 @@
 #include "ear_tuner/audio_block_processor.h"
 
 #include <catch2/benchmark/catch_benchmark.hpp>
+#if defined(_MSC_VER) && !defined(__clang__)
+// Catch2 3.16.0 leaves MSVC optimization off after its benchmark header (the
+// restore is guarded by the misspelled _MSVC_VER). This restores the /O options.
+#pragma optimize("", on)
+#endif
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -165,17 +170,19 @@ void BenchmarkBlock(Catch::Benchmark::Chronometer meter, bool focusEnabled, uint
                     BlockMode mode = BlockMode::Default)
 {
     EarTunerControlState control;
+    auto processor = EarTunerProcessor::ForPlayback(control, mode);
     control.mFocusEnabled.store(focusEnabled);
     control.mLeftFocusMode.store(
         static_cast<uint8_t>(linkedComfort ? FocusMode::QuietSounds : FocusMode::Voices));
     control.mRightFocusMode.store(static_cast<uint8_t>(FocusMode::QuietSounds));
     if (linkedComfort) {
+#if !defined(EAR_TUNER_ENABLE_SPATIAL_LIMITER)
         control.mStereoLink.store(0.5f);
+#endif
         control.mComfort.store(0.5f);
     }
     control.mLeftFocusLevel.store(3);
     control.mRightFocusLevel.store(3);
-    EarTunerProcessor processor(mode);
     std::vector<float> outputLeft(frames);
     std::vector<float> outputRight(frames);
     const float *inputLeft = silentInput ? nullptr : LeftSignal().data();

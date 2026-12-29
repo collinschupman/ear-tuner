@@ -142,7 +142,7 @@ class OfflineLabTests(unittest.TestCase):
 
     def test_lookahead_preserves_quiet_edges_and_is_partition_invariant(self):
         x = np.random.default_rng(71).normal(0, 0.02, (1707, 2)).astype(np.float32)
-        for policy in ("lookahead", "adaptive"):
+        for policy in ("lookahead", "adaptive", "adaptive20"):
             quiet, _ = peak_lab.render(PROBE, x, 48000, 257, policy)
             np.testing.assert_array_equal(quiet, x)
             loud = x.copy()
@@ -165,7 +165,7 @@ class OfflineLabTests(unittest.TestCase):
             if source == "quiet":
                 np.testing.assert_allclose(before, reference[:, :2], atol=2e-6)
             self.assertGreater(peak_lab.peak8(before), 0)
-            for policy in ("lookahead", "adaptive"):
+            for policy in ("lookahead", "adaptive", "adaptive20"):
                 after, _ = peak_lab.render(PROBE, audio, rate, 64, policy, source)
                 self.assertLessEqual(peak_lab.peak8(after), -1)
 
@@ -178,11 +178,24 @@ class OfflineLabTests(unittest.TestCase):
             gain.append(y[end + 2400, 0] / 0.01)
         self.assertGreater(gain[0], gain[1] + 0.1)
 
-    def test_long_interpolator_protects_reconstructed_broadband_peaks(self):
+    def test_lookahead_protects_reconstructed_broadband_peaks(self):
         x = peak_lab.broadband(48000)
-        for policy in ("lookahead", "adaptive"):
+        for policy in ("lookahead", "adaptive", "adaptive20"):
             y, _ = peak_lab.render(PROBE, x, 48000, 257, policy)
             self.assertLessEqual(peak_lab.peak8(y), -1)
+
+    def test_playback_aligns_centered_cue_across_block_sizes(self):
+        stems = spatial_lab.centered_cue()
+        delay = peak_lab.playback_delay(PROBE)
+        y = peak_lab.playback(PROBE, stems, 48000, 257, delay)
+        np.testing.assert_array_equal(
+            y, peak_lab.playback(PROBE, stems, 48000, 64, delay)
+        )
+        error = abs(spatial_lab.ild(y[3360:4320]))
+        if delay:
+            self.assertLess(error, 0.4)
+        else:
+            self.assertAlmostEqual(error, 4.376, delta=0.01)
 
 
 if __name__ == "__main__":

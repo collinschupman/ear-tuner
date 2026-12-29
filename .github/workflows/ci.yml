@@ -105,6 +105,19 @@ jobs:
           python -m pip install -r src/native/benchmarks/requirements.txt
           python src/native/benchmarks/test_lab.py -v
 
+      - name: Check opt-in spatial playback and SIMD parity
+        run: |
+          build=native/build-current/simd
+          for delay in 64 20; do
+            cmake -S native -B "$build" -DEAR_TUNER_ENABLE_SPATIAL_LIMITER=ON \
+              -DEAR_TUNER_SPATIAL_DELAY_FRAMES="$delay"
+            cmake --build "$build" --config Release --parallel 2
+            ctest --test-dir "$build" -C Release --output-on-failure --timeout 120
+            if [ "$RUNNER_OS" = Linux ]; then
+              EAR_TUNER_LAB="$build/dsp_lab" python src/native/benchmarks/test_lab.py -v
+            fi
+          done
+
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
