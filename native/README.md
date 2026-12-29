@@ -385,6 +385,14 @@ after the loud tone (`2.70` vs `3.38 dB`).
 
 ## Research behind the processing
 
+The [game audio lab](../docs/RESEARCH.md) measures footstep direction,
+speech-aware compression, intersample peaks, and recovery after impacts. Build
+the optional `dsp_lab` target with `EAR_TUNER_BUILD_BENCHMARKS=ON`. The gain
+bound, speech controller, and lookahead limiters are offline experiments, not
+runtime settings. The
+[reproduction commands](../docs/RESEARCH.md#reproduce-the-studies) also build a
+standalone, blinded listening comparison from the native renders.
+
 Ear Tuner draws on hearing-aid research on multichannel wide dynamic range
 compression (WDRC). Studies report improved audibility for some listeners, with
 tradeoffs depending on settings and listening conditions. Ear Tuner does not use
