@@ -98,14 +98,26 @@ class MultiBandWideDynamicRangeCompressor {
             return StereoFrame::FromChannels(left.Process(input.Left()),
                                              right.Process(input.Right()));
         }
+        return ProcessStereoBands(left, right, input,
+                                  [link](size_t, StereoFrame &pair, float l, float r) {
+                                      pair.ApplyLinkedGains(l, r, link);
+                                  });
+    }
+
+    /** Let a gain policy observe or coordinate the pair after both detectors advance. */
+    template <typename ApplyGains>
+    static StereoFrame ProcessStereoBands(MultiBandWideDynamicRangeCompressor &left,
+                                          MultiBandWideDynamicRangeCompressor &right,
+                                          StereoFrame input, ApplyGains apply) noexcept
+    {
         const auto leftBands = left.mSplitter.Process(input.Left());
         const auto rightBands = right.mSplitter.Process(input.Right());
         float sumLeft = 0.0f;
         float sumRight = 0.0f;
         for (size_t band = 0; band < BandCount; ++band) {
             auto pair = StereoFrame::FromChannels(leftBands[band], rightBands[band]);
-            pair.ApplyLinkedGains(left.mCompressors[band].UpdateGain(pair.Left()),
-                                  right.mCompressors[band].UpdateGain(pair.Right()), link);
+            apply(band, pair, left.mCompressors[band].UpdateGain(pair.Left()),
+                  right.mCompressors[band].UpdateGain(pair.Right()));
             sumLeft += pair.Left();
             sumRight += pair.Right();
         }

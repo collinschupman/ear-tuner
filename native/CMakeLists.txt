@@ -110,6 +110,8 @@ if(EAR_TUNER_BUILD_BENCHMARKS)
   )
   target_compile_features(bench_dsp PRIVATE cxx_std_17)
   target_link_libraries(bench_dsp PRIVATE ear_tuner_core Catch2::Catch2WithMain)
+  add_executable(dsp_lab ${EAR_TUNER_SOURCE_DIR}/native/benchmarks/dsp_lab.cpp)
+  target_link_libraries(dsp_lab PRIVATE ear_tuner_core)
 endif()
 
 if(EAR_TUNER_ENABLE_RTSAN)

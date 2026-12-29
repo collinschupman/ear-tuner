@@ -49,9 +49,20 @@ class PeakLimiter {
     static StereoFrame ProcessStereo(PeakLimiter &left, PeakLimiter &right, StereoFrame input,
                                      float link, float ceiling) noexcept
     {
+        return ProcessStereoWithGains(
+            left, right, input, ceiling,
+            [link](StereoFrame &pair, float l, float r) { pair.ApplyLinkedGains(l, r, link); });
+    }
+
+    /** Apply the gain policy before the final sample clamp, including on zero crossings. */
+    template <typename ApplyGains>
+    static StereoFrame ProcessStereoWithGains(PeakLimiter &left, PeakLimiter &right,
+                                              StereoFrame input, float ceiling,
+                                              ApplyGains apply) noexcept
+    {
         input = input.Sanitized();
-        input.ApplyLinkedGains(left.UpdateGain(input.Left(), ceiling),
-                               right.UpdateGain(input.Right(), ceiling), link);
+        apply(input, left.UpdateGain(input.Left(), ceiling),
+              right.UpdateGain(input.Right(), ceiling));
         return StereoFrame::FromChannels(std::clamp(input.Left(), -ceiling, ceiling),
                                          std::clamp(input.Right(), -ceiling, ceiling));
     }
