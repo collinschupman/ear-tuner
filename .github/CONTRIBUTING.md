@@ -10,8 +10,18 @@ files; GitHub repository permissions control who can push or merge changes.
 ## Branches
 
 `main` contains the cross-platform development code. A passing CI run alone does
-not establish real-device release readiness. Use short-lived branches for
-changes and merge them into `main` through a pull request:
+not establish real-device release readiness. The shared repository has two
+active feature branches:
+
+- `feature/dsp-v2` for audio processing and listening experiments.
+- `feature/architecture` for desktop hosts, UI, settings, lifecycle, and
+  packaging.
+
+Use a detached worktree to test both together without mixing their histories or
+maintaining a third feature branch.
+
+For contributions from forks, use short-lived branches and submit a pull request
+against `main`:
 
 - `feature/<short-name>` for new functionality
 - `fix/<short-name>` for bug fixes

@@ -8,15 +8,19 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from ear_tuner import macos_service
+from ear_tuner.desktop_options import DesktopOptions
+from ear_tuner.desktop_server import _menu_action
 from ear_tuner.macos_desktop import MacOSDesktopPlugin
 from ear_tuner.macos_service import MacOSAudioService, MacOSBackendClient
 from ear_tuner.settings import DEFAULT_EAR_TUNER, SettingsManager
+from tests import macos_smoke
 
 NATIVE_HELPER = r"""
 import argparse
 import json
 import os
 import signal
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -27,10 +31,14 @@ parser.add_argument("--port-file")
 parser.add_argument("--mode-file")
 parser.add_argument("--record-file")
 parser.add_argument("--session")
+parser.add_argument("--watch-host", action="store_true")
 parser.add_argument("--ignore-term", action="store_true")
 args = parser.parse_args()
+output = Path(args.mode_file).read_text()
 if args.ignore_term:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+else:
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
@@ -38,12 +46,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         mode = Path(args.mode_file).read_text()
+        if mode == "mono":
+            sys.exit(2)
+        if mode == "denied":
+            sys.exit(1)
         if self.path.startswith("/api/v1/diagnostics"):
             body = json.dumps({
                 "platform": "coreaudio",
                 "session": "foreign-session" if mode == "foreign" else args.session,
                 "pid": os.getpid(),
-                "output_uid": "current-default-output",
+                "output_uid": "bluetooth" if output == "bluetooth" else "current-default-output",
                 "audio_ready": mode != "not-ready",
             }).encode()
             self.send_response(200)
@@ -135,8 +147,10 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
                 "/native/ear_tuner_macos",
                 "--session",
                 self.service._session,
+                "--watch-host",
             ),
         )
+        self.assertEqual(create.call_args.kwargs["stdin"], asyncio.subprocess.PIPE)
         await self.service.execute("stop")
         self.process.terminate.assert_called_once()
         self.process.wait.assert_awaited_once()
@@ -257,27 +271,116 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
                 await plugin.restore()
         settings.setSetting.assert_not_called()
 
+    async def test_native_power_waits_for_explicit_enable_and_retries_failed_capture(
+        self,
+    ):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def execute(command):
+            if command == "start" and not release.is_set():
+                entered.set()
+                await release.wait()
+                return False
+            return True
+
+        settings = Mock()
+        settings.getSetting.return_value = DEFAULT_EAR_TUNER | {"enabled": True}
+        plugin = MacOSDesktopPlugin(
+            settings, self.service, self.logger, native_window=True, at_login=True
+        )
+        with (
+            patch.object(self.service, "execute", side_effect=execute),
+            patch.object(self.service, "output_ready", return_value=True),
+            patch.object(
+                plugin._backend, "apply_ear_tuner", return_value=True
+            ) as apply,
+        ):
+            try:
+                await asyncio.wait_for(plugin.restore(), 1)
+                await plugin.health_check(resumed=True)
+                self.assertFalse(entered.is_set())
+                off = await plugin.get_ear_tuner()
+                self.assertFalse(off["enabled"])
+                self.assertFalse(await plugin.set_audio_service(True))
+                self.assertFalse(await plugin.set_ear_tuner({"enabled": True}))
+                self.assertFalse(entered.is_set())
+                enable = {**off, "enabled": True, "expected": off}
+                request = asyncio.create_task(plugin.set_ear_tuner(enable))
+                await asyncio.wait_for(entered.wait(), 1)
+                self.assertEqual(await plugin.audio_state(), "starting")
+                release.set()
+                self.assertFalse(await request)
+                self.assertEqual(await plugin.audio_state(), "start_failed")
+                self.assertFalse((await plugin.get_ear_tuner())["enabled"])
+                self.assertTrue(await plugin.set_ear_tuner(enable))
+                self.assertEqual(await plugin.audio_state(), "enabled")
+                apply.assert_awaited_once_with(settings.getSetting.return_value)
+                settings.setSetting.assert_not_called()
+            finally:
+                await plugin.stop()
+
+    async def test_failed_tuning_save_rolls_back_enable_but_never_undoes_disable(self):
+        settings = SettingsManager("settings", self.temporary.name)
+        settings.setSetting("ear_tuner", DEFAULT_EAR_TUNER)
+        plugin = MacOSDesktopPlugin(
+            settings, self.service, self.logger, native_window=True
+        )
+        with (
+            patch.object(self.service, "execute", return_value=True) as execute,
+            patch.object(self.service, "current_output", return_value="speakers"),
+            patch.object(
+                plugin._backend, "apply_ear_tuner", return_value=True
+            ) as apply,
+            patch.object(Path, "replace", side_effect=PermissionError("read only")),
+        ):
+            await plugin.restore()
+            try:
+                off = await plugin.get_ear_tuner()
+                on = {**off, "enabled": True}
+                self.assertFalse(
+                    await plugin.set_ear_tuner({**on, "left_level": 3, "expected": off})
+                )
+                self.assertEqual(await plugin.audio_state(), "stopped")
+                self.assertEqual(await plugin.get_ear_tuner(), off)
+                self.assertEqual(
+                    [c.args[0] for c in execute.await_args_list], ["start", "stop"]
+                )
+
+                self.assertTrue(await plugin.set_ear_tuner({**on, "expected": off}))
+                self.assertFalse(
+                    await plugin.set_ear_tuner({**on, "left_level": 3, "expected": on})
+                )
+                apply.assert_awaited_with(on)
+                self.assertEqual(await plugin.get_ear_tuner(), on)
+                self.assertFalse(
+                    await plugin.set_ear_tuner({**off, "left_level": 3, "expected": on})
+                )
+                self.assertEqual(await plugin.get_ear_tuner(), off)
+                self.assertEqual(await plugin.audio_state(), "stopped")
+                execute.assert_awaited_with("stop")
+            finally:
+                await plugin.stop()
+
     async def test_desktop_stops_monitor_and_native_process(self):
         plugin = MacOSDesktopPlugin(Mock(), self.service, self.logger)
         with (
-            patch.object(self.service, "execute", AsyncMock(return_value=True)),
+            patch.object(plugin, "start", AsyncMock(return_value=True)),
             patch.object(self.service, "output_ready", AsyncMock(return_value=True)),
-            patch.object(plugin._coordinator, "restore", AsyncMock()),
             patch.object(
-                plugin._coordinator, "stop", AsyncMock(return_value=True)
-            ) as stop,
+                self.service, "execute", AsyncMock(return_value=True)
+            ) as execute,
         ):
             await plugin.restore()
             self.assertIsNotNone(plugin._monitor)
             self.assertTrue(await plugin.stop())
         self.assertTrue(plugin._monitor.cancelled())
-        stop.assert_awaited_once()
+        execute.assert_awaited_once_with("stop")
 
     async def test_desktop_reports_audio_failure_during_settings_restore(self):
         plugin = MacOSDesktopPlugin(Mock(), self.service, self.logger)
         with (
-            patch.object(self.service, "execute", AsyncMock(return_value=True)),
-            patch.object(plugin._coordinator, "restore", AsyncMock()),
+            patch.object(plugin, "start", AsyncMock(return_value=True)),
             patch.object(self.service, "output_ready", AsyncMock(return_value=False)),
         ):
             with self.assertRaisesRegex(RuntimeError, "Settings restore failed"):
@@ -393,13 +496,97 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_child_that_never_becomes_ready_is_stopped_at_deadline(self):
         self.mode.write_text("not-ready")
-        self.assertFalse(
-            await asyncio.wait_for(self.service.execute("start"), timeout=15)
-        )
+        with patch.object(macos_service, "FIRST_START_TIMEOUT", 0.4):
+            self.assertFalse(
+                await asyncio.wait_for(self.service.execute("start"), timeout=3)
+            )
         self.assertEqual(len(self.children), 1)
         self.assertIsNotNone(self.children[0].returncode)
         self.assertIsNone(self.service._process)
         self.logger.error.assert_called_once()
+
+    async def test_slow_approval_after_denial_does_not_time_out_at_ten_seconds(self):
+        self.mode.write_text("denied")
+        self.assertFalse(await self.service.execute("start"))
+        self.assertIsNotNone(self.children[0].returncode)
+        self.mode.write_text("not-ready")
+        start = asyncio.create_task(self.service.execute("start"))
+        await asyncio.sleep(11)
+        self.mode.write_text("normal")
+        self.assertTrue(await asyncio.wait_for(start, 3))
+        self.assertTrue(await self.service.output_ready())
+        self.assertEqual(len(self.children), 2)
+
+    async def test_quit_interrupts_pending_mac_permission_and_reaps_child(self):
+        self.mode.write_text("not-ready")
+        settings = SettingsManager("settings", str(self.root))
+        plugin = MacOSDesktopPlugin(
+            settings, self.service, self.logger, native_window=True
+        )
+        await plugin.restore()
+        off = await plugin.get_ear_tuner()
+        start = asyncio.create_task(
+            plugin.set_ear_tuner({**off, "enabled": True, "expected": off})
+        )
+        try:
+
+            async def wait_for_child():
+                while self.service._process is None:
+                    await asyncio.sleep(0.01)
+
+            await asyncio.wait_for(wait_for_child(), 3)
+            self.assertEqual(await plugin.audio_state(), "starting")
+        finally:
+            self.assertTrue(await asyncio.wait_for(plugin.stop(), 2))
+        self.assertFalse(await start)
+        self.assertIsNotNone(self.children[0].returncode)
+
+    async def test_mono_call_resumes_only_while_enabled_and_reapplies_tuning(self):
+        self.assertTrue(await self.service.execute("start"))
+        self.assertTrue(await self.service.execute("stop"))
+        settings = SettingsManager("settings", str(self.root))
+        plugin = MacOSDesktopPlugin(
+            settings, self.service, self.logger, native_window=True
+        )
+        options = DesktopOptions(self.root)
+        await plugin.restore()
+        try:
+            self.mode.write_text("mono")
+            with self.assertRaises(RuntimeError):
+                await _menu_action(plugin, options, "enable")
+            self.assertEqual(await plugin.audio_state(), "no_stereo")
+            self.mode.write_text("bluetooth")
+            await plugin.health_check()
+            self.assertIsNone(self.service._process)
+            await _menu_action(plugin, options, "enable")
+            for disable in (False, True):
+                self.mode.write_text("mono")
+                await plugin.health_check()
+                self.assertEqual(await plugin.audio_state(), "waiting_stereo")
+                self.assertIsNone(self.service._process)
+                if disable:
+                    await _menu_action(plugin, options, "bypass")
+                else:
+                    on = await plugin.get_ear_tuner()
+                    self.assertTrue(
+                        await plugin.set_ear_tuner(
+                            {**on, "left_level": 3, "expected": on}
+                        )
+                    )
+                self.record.unlink(missing_ok=True)
+                self.mode.write_text("bluetooth")
+                await plugin.health_check()
+                if disable:
+                    self.assertEqual(await plugin.audio_state(), "stopped")
+                    self.assertIsNone(self.service._process)
+                    self.assertFalse(self.record.exists())
+                else:
+                    self.assertEqual(await plugin.audio_state(), "enabled")
+                    self.assertEqual(
+                        json.loads(self.record.read_text())["left_level"], ["3"]
+                    )
+        finally:
+            await plugin.stop()
 
     async def test_real_child_ignoring_termination_is_killed_and_reaped(self):
         self.ignore_term = True
@@ -407,6 +594,23 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await asyncio.wait_for(self.service.execute("stop"), 8))
         self.assertEqual(self.children[0].returncode, -9)
         self.logger.warning.assert_called_once()
+
+    async def test_failed_initial_apply_reaps_child_without_disabling_saved_profile(
+        self,
+    ):
+        self.assertTrue(await self.service.execute("start"))
+        self.mode.write_text("bad-control")
+        settings = SettingsManager("settings", str(self.root))
+        saved = DEFAULT_EAR_TUNER | {"enabled": True, "left_mode": 4}
+        settings.setSetting("ear_tuner", saved)
+        plugin = MacOSDesktopPlugin(settings, self.service, self.logger)
+
+        with self.assertRaises(RuntimeError):
+            await plugin.restore()
+
+        self.assertIsNotNone(self.children[0].returncode)
+        settings.read()
+        self.assertEqual(settings.getSetting("ear_tuner"), saved)
 
     async def test_monitor_recovers_real_child_and_reapplies_saved_settings(self):
         self.assertTrue(await self.service.execute("start"))
@@ -433,6 +637,116 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.assertTrue(await plugin.stop())
         self.assertTrue(all(child.returncode is not None for child in self.children))
+
+    async def test_native_menu_and_window_share_session_power_and_saved_tuning(self):
+        # Reserve the helper's loopback endpoint before constructing the control client.
+        self.assertTrue(await self.service.execute("start"))
+        self.assertTrue(await self.service.execute("stop"))
+        settings = SettingsManager("settings", str(self.root))
+        options = DesktopOptions(self.root, background_by_default=True)
+        plugin = MacOSDesktopPlugin(
+            settings, self.service, self.logger, native_window=True
+        )
+        try:
+            await plugin.restore()
+            off = await plugin.get_ear_tuner()
+            tuned = {**off, "left_level": 3}
+            self.assertTrue(await plugin.set_ear_tuner({**tuned, "expected": off}))
+            self.assertFalse(
+                await plugin.set_ear_tuner({**off, "enabled": True, "expected": off})
+            )
+            self.assertEqual(len(self.children), 1)
+            state = await _menu_action(plugin, options, "enable")
+            self.assertEqual(state["audio"], "enabled")
+            self.assertEqual(json.loads(self.record.read_text())["left_level"], ["3"])
+            on = await plugin.get_ear_tuner()
+            self.assertTrue(on["enabled"])
+            self.assertTrue(await plugin.set_ear_tuner({**tuned, "expected": on}))
+            self.assertIsNotNone(self.children[-1].returncode)
+            await plugin.health_check(resumed=True)
+            self.assertEqual(len(self.children), 2)
+            self.assertEqual(
+                (await _menu_action(plugin, options, "status"))["audio"], "stopped"
+            )
+            self.assertEqual(settings.getSetting("ear_tuner"), tuned)
+        finally:
+            await plugin.stop()
+        self.assertFalse(
+            await plugin.set_ear_tuner({**tuned, "enabled": True, "expected": tuned})
+        )
+
+    async def test_mac_acceptance_sequence_recovers_output_and_releases_capture(self):
+        self.assertTrue(await self.service.execute("start"))
+        self.assertTrue(await self.service.execute("stop"))
+        settings = SettingsManager("settings", str(self.root))
+        settings.setSetting("ear_tuner", {**DEFAULT_EAR_TUNER, "enabled": True})
+        counters = dict(sample_rate=48000, callbacks=1, dry_frames=0, boosted_frames=0)
+        diagnostics = self.service._read_diagnostics
+        phases = []
+
+        async def simulate_playback(_tone):
+            if self.service._process is None:
+                phases.append("off")
+                return
+            controls = json.loads(self.record.read_text())
+            self.assertEqual(controls["focus_enabled"], ["1"])
+            self.assertEqual(controls["left_mode"], controls["right_mode"])
+            if controls["left_mode"] == ["0"]:
+                phases.append("dry")
+                counters["dry_frames"] += 24000
+            else:
+                self.assertEqual(controls["left_mode"], ["4"])
+                self.assertEqual(controls["left_level"], ["3"])
+                self.assertEqual(controls["right_level"], ["3"])
+                phases.append(self.mode.read_text())
+                counters["boosted_frames"] += 24000
+            counters["callbacks"] += 100
+
+        def change_output():
+            self.mode.write_text("bluetooth")
+            self.children[-1].terminate()
+
+        with (
+            patch.object(macos_smoke, "play", simulate_playback),
+            patch.object(macos_smoke, "request_switch", change_output),
+            patch.object(
+                self.service, "_read_diagnostics", lambda: diagnostics() | counters
+            ),
+        ):
+            await asyncio.wait_for(
+                macos_smoke.check_audio(
+                    self.service, settings, self.root / "mock.wav", True
+                ),
+                timeout=12,
+            )
+        self.assertEqual(
+            phases,
+            ["off", "dry", "normal", "bluetooth", "bluetooth", "off", "bluetooth"],
+        )
+        self.assertTrue(all(child.returncode is not None for child in self.children))
+
+    async def test_mac_probe_rejects_silent_callbacks_and_stops_child(self):
+        self.assertTrue(await self.service.execute("start"))
+        self.assertTrue(await self.service.execute("stop"))
+        settings = SettingsManager("settings", str(self.root))
+        diagnostics = self.service._read_diagnostics
+        counters = dict(sample_rate=48000, callbacks=1, dry_frames=0)
+
+        async def silence(_tone):
+            counters["callbacks"] += 100
+
+        with (
+            patch.object(macos_smoke, "play", silence),
+            patch.object(
+                self.service, "_read_diagnostics", lambda: diagnostics() | counters
+            ),
+            self.assertRaisesRegex(RuntimeError, "Insufficient dry_frames"),
+        ):
+            await macos_smoke.check_audio(
+                self.service, settings, self.root / "mock.wav", False
+            )
+        self.assertIsNone(self.service._process)
+        self.assertIsNotNone(self.children[-1].returncode)
 
     async def test_manual_stop_and_start_release_child_and_restore_controls(self):
         settings = SettingsManager("settings", str(self.root))

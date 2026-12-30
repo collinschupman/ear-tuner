@@ -32,6 +32,11 @@ dependencies; see the guides below.
 
 ## Platform development
 
+For the optional [EACP desktop windows](../experiments/eacp/README.md),
+including the
+[standalone Linux host](../experiments/eacp/README.md#linux-desktop-with-pipewire),
+use the experiment's pinned checkout and platform-specific build instructions.
+
 - **Linux:** the [native guide](../native/README.md) covers the PipeWire
   backend, builds, diagnostics, and tests. Steam Deck integration and releases
   are maintained in the separate
@@ -44,6 +49,14 @@ Both desktop hosts are source-built previews and require real-device audio
 validation.
 
 ## Browser preview
+
+The browser and native desktop windows use the same
+[HTML controls](../src/frontend/test-web/preview_ui.tsx) and
+[desktop layout](../src/frontend/test-web/preview.css) around the shared Decky
+settings panel. Click a focus row or strength label to change it, or use the
+slider with the keyboard. Wider windows show the ears side by side. On Windows,
+choosing headphones only stages the selection; **Switch output** applies it. See
+[Windows routing](WINDOWS.md#route-audio) before testing.
 
 For frontend development, start the UI and its local Python API:
 
