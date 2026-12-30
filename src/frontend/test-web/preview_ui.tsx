@@ -26,8 +26,16 @@ function PanelSectionRow({ children }: PanelSectionRowProps) {
   return <div className="deckyPreviewRow">{children}</div>
 }
 
-function Focusable({ children, className }: FocusableProps) {
-  return <div className={className}>{children}</div>
+function Focusable({
+  children,
+  className,
+  ref,
+}: FocusableProps & React.RefAttributes<HTMLDivElement>) {
+  return (
+    <div ref={ref} className={className}>
+      {children}
+    </div>
+  )
 }
 
 function DialogButton({
@@ -81,12 +89,19 @@ function SliderField({
   disabled,
   onChange,
 }: SliderFieldProps) {
+  const labelId = React.useId()
   const progress = ((value - min) / (max - min)) * 100
+  const levels = notchLabels?.map((notch) => ({
+    label: notch.label,
+    value: notch.value ?? min + notch.notchIndex * step,
+  }))
   return (
     <div className={`deckyPreviewSlider ${disabled ? 'disabled' : ''}`}>
-      <strong>{label}</strong>
+      <strong id={labelId}>{label}</strong>
       <input
         type="range"
+        aria-labelledby={labelId}
+        aria-valuetext={levels?.find((level) => level.value === value)?.label}
         min={min}
         max={max}
         step={step}
@@ -95,10 +110,18 @@ function SliderField({
         style={{ '--slider-progress': `${progress}%` } as React.CSSProperties}
         onChange={(event) => onChange?.(Number(event.target.value))}
       />
-      {notchLabels && (
+      {levels && (
         <div className="deckyPreviewNotches">
-          {notchLabels.map((notch) => (
-            <span key={notch.notchIndex}>{notch.label}</span>
+          {levels.map((level) => (
+            <button
+              key={level.value}
+              type="button"
+              disabled={disabled}
+              aria-pressed={level.value === value}
+              onClick={() => onChange?.(level.value)}
+            >
+              {level.label}
+            </button>
           ))}
         </div>
       )}
@@ -213,42 +236,18 @@ export function DeckyPreviewShell({
 
   return (
     <main className="deckyPreviewViewport">
-      <div className="deckyPreviewBackdrop" aria-hidden="true">
-        <span>LIBRARY</span>
-        <strong>Ear Tuner UI Preview</strong>
-      </div>
-      <aside className="deckyPreviewQuickAccess" aria-label="Quick Access">
-        <header>
-          {onBack ? (
-            <button aria-label="Back" onClick={onBack}>
-              ‹
-            </button>
-          ) : (
-            <span className="deckyPreviewHeaderSpacer" />
-          )}
-          <h1>{title}</h1>
-          <time>12:45</time>
-        </header>
-        <nav aria-label="Quick Access tabs">
-          <span>●</span>
-          <span>♬</span>
-          <span>⚙</span>
-          <span className="selected">◉</span>
-          <span>⋯</span>
-        </nav>
-        <div className="deckyPreviewContent">{children}</div>
-        <footer>
-          <span>
-            <kbd>B</kbd> Back
-          </span>
-          <span>
-            <kbd>A</kbd> Select
-          </span>
-        </footer>
-        {contextMenu && (
-          <div className="deckyPreviewMenuScrim">{contextMenu}</div>
+      <header>
+        {onBack && (
+          <button type="button" onClick={onBack}>
+            Back
+          </button>
         )}
-      </aside>
+        <h1>{title}</h1>
+      </header>
+      <div className="deckyPreviewContent">{children}</div>
+      {contextMenu && (
+        <div className="deckyPreviewMenuScrim">{contextMenu}</div>
+      )}
     </main>
   )
 }

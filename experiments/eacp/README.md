@@ -18,11 +18,11 @@ Use stereo headphones at low volume, with other Ear Tuner instances stopped.
 - **macOS 14.2+, Apple Silicon:** extract the inner ZIP in Finder and open Ear
   Tuner.app. It is ad-hoc signed, not notarized; Gatekeeper may block it. Allow
   system audio capture if prompted. See [macOS notes](../../docs/MACOS.md).
-- **Windows x64:** install WebView2, the Visual C++ x64 runtime and
-  [VB-CABLE](https://vb-audio.com/Cable/) if needed. Extract the entire inner
-  ZIP, run Ear Tuner.exe and choose CABLE Output and your physical headphones by
-  number. Keep the console open. Switch playback to CABLE Input **after**
-  startup; **restore headphones before quitting**. See
+- **Windows x64 (unsupported experiment):** install WebView2, the Visual C++ x64
+  runtime and [VB-CABLE](https://vb-audio.com/Cable/) if needed. Extract the
+  entire inner ZIP, run Ear Tuner.exe and choose CABLE Output and your physical
+  headphones by number. Keep the console open. Switch playback to CABLE Input
+  **after** startup; **restore headphones before quitting**. See
   [routing](../../docs/WINDOWS.md#route-audio).
 - **Linux x86-64:** target Ubuntu 24.04 or equivalent, with PipeWire,
   WirePlumber, `pactl`, `pw-cli`, GNU `timeout`, GTK 3, WebKitGTK 4.1 and

@@ -1,4 +1,17 @@
-# Windows desktop preview
+# Windows desktop experiment (unsupported)
+
+The VB-CABLE bridge can process multiple apps together if they all play to
+**CABLE Input**. It forwards the result to **one** selected stereo output. Apps
+that play directly to another device bypass Ear Tuner.
+
+`Apps -> CABLE Input -> CABLE Output -> Ear Tuner -> selected stereo output`
+
+Switching between wired and Bluetooth stereo outputs is manual. A mono Bluetooth
+hands-free profile cannot provide separate left and right channels. **Quitting
+or crashing does not undo Windows routing.** If playback is still set to CABLE
+Input when the bridge stops, those apps may go silent. Select the physical
+device again in Windows Sound settings and restore any per-app output overrides
+in Volume mixer.
 
 This source-built prototype uses the existing browser UI, Python application
 service, and portable DSP. It is not part of the submitted Decky release, an

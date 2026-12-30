@@ -8,19 +8,22 @@ to hear in games, voice chat, and media. It supports independent left and right
 settings, with focus modes for low frequencies, voices, high frequencies, and
 quiet sounds.
 
-This repository contains the shared C++ DSP, application logic, and platform
-audio backends:
+Current platforms:
 
-- **Linux:** PipeWire backend used by the Decky plugin.
-- **macOS:** experimental desktop host using Core Audio process taps.
-- **Windows:** experimental desktop host using WASAPI and VB-CABLE.
+- **Linux desktop:**
+  [PipeWire and WirePlumber](experiments/eacp/README.md#linux-desktop-with-pipewire).
+- **Steam Deck:**
+  [Decky plugin](https://github.com/collinschupman/decky-ear-tuner-plugin) using
+  the same PipeWire backend.
+- **macOS:** [Core Audio process taps](docs/MACOS.md).
 
 The desktop hosts are source-built previews and still need real-device audio
-validation. See the [macOS](docs/MACOS.md) and [Windows](docs/WINDOWS.md) guides
-for setup and limitations.
+validation.
 
-For Steam Deck installation and releases, see the separate
-[Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin).
+**Windows is not currently supported.** The
+[experimental Windows bridge](docs/WINDOWS.md) requires a separate VB-CABLE
+installation and manual audio routing. It processes only audio sent through the
+cable, not every Windows output.
 
 **Ear Tuner is intended for use only with stereo headphones.** Its settings are
 user-controlled starting points, not clinical fittings; it does not use an
