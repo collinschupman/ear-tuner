@@ -37,6 +37,16 @@ class ControlCredentialTests(unittest.TestCase):
         self.assertEqual(read_control_token(), token)
         self.assertEqual(list(token_path.parent.iterdir()), [token_path])
 
+    def test_desktop_runtime_uses_separate_credentials_from_login_session(self):
+        login_token = ensure_control_token()
+        with tempfile.TemporaryDirectory(dir=self.runtime) as directory:
+            private = Path(directory)
+            token = ensure_control_token(private)
+            self.assertEqual(token.parent.parent, private)
+            self.assertNotEqual(token.read_bytes(), login_token.read_bytes())
+            self.assertEqual(ensure_control_token(private), token)
+        self.assertEqual(read_control_token(), login_token.read_text().strip())
+
     def test_missing_unsafe_symlinked_and_malformed_credentials_fail_closed(self):
         with self.assertRaises(FileNotFoundError):
             read_control_token()

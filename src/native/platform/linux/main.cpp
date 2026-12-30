@@ -4,6 +4,8 @@
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
+#include <spa/support/system.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <csignal>
@@ -41,9 +43,11 @@ int main(int argc, char *argv[])
 {
     PosixHttpServerState httpState;
     httpState.mRequireAuthentication = true;
+    const bool watchHost = argc == 4 && std::string(argv[3]) == "--watch-host";
     try {
-        if (argc != 3 || std::string(argv[1]) != "--control-token-file") {
-            throw std::runtime_error("Usage: decky_ear_tuner_backend --control-token-file PATH");
+        if ((!watchHost && argc != 3) || std::string(argv[1]) != "--control-token-file") {
+            throw std::runtime_error(
+                "Usage: decky_ear_tuner_backend --control-token-file PATH [--watch-host]");
         }
         httpState.mToken = ControlToken::Read(argv[2]);
         const std::string tokenPath = argv[2];
@@ -64,6 +68,16 @@ int main(int argc, char *argv[])
 
     pw_loop_add_signal(pw_main_loop_get_loop(state.mLoop), SIGINT, QuitMainLoop, &state);
     pw_loop_add_signal(pw_main_loop_get_loop(state.mLoop), SIGTERM, QuitMainLoop, &state);
+    if (watchHost) {
+        // Only the desktop host holds the writer. Decky's service has no lifetime pipe.
+        auto hostClosed = [](void *data, int, uint32_t) { QuitMainLoop(data, 0); };
+        if (!pw_loop_add_io(pw_main_loop_get_loop(state.mLoop), STDIN_FILENO,
+                            SPA_IO_IN | SPA_IO_HUP | SPA_IO_ERR, false, hostClosed, &state)) {
+            std::cerr << "Could not monitor the desktop host\n";
+            DestroyStreams(state);
+            return 1;
+        }
+    }
 
     state.mContext = pw_context_new(pw_main_loop_get_loop(state.mLoop), nullptr, 0);
     if (!state.mContext) {

@@ -7,13 +7,39 @@ import time
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, cast
 
 from ear_tuner.backend_client import BackendClient
 from ear_tuner.settings import EarTunerSettings
 
 DIAGNOSTICS_URL = "http://127.0.0.1:19285/api/v1/diagnostics"
 CONTROL_URL = "http://127.0.0.1:19285/api/v1/control"
+
+
+class WindowsDevice(TypedDict):
+    uid: str
+    name: str
+    direction: str
+    virtual_cable: bool
+
+
+def list_devices(executable: Path) -> list[WindowsDevice]:
+    devices = json.loads(
+        subprocess.check_output([str(executable), "--list-devices"], timeout=10)
+    )
+    if not isinstance(devices, list) or not all(
+        isinstance(device, dict)
+        and isinstance(device.get("name"), str)
+        and device["name"]
+        and isinstance(device.get("uid"), str)
+        and device["uid"].strip()
+        and "\0" not in device["uid"]
+        and device.get("direction") in ("capture", "render")
+        and isinstance(device.get("virtual_cable"), bool)
+        for device in devices
+    ):
+        raise ValueError("Invalid Windows audio device list")
+    return devices
 
 
 class WindowsAudioService:
@@ -30,11 +56,20 @@ class WindowsAudioService:
         self.executable = executable
         self.input_uid = input_uid
         self.output_uid = output_uid
+        self._session_output = output_uid
         self.log_path = log_path
         self.logger = logger
         self._process: asyncio.subprocess.Process | None = None
         self._session = ""
         self._lifecycle_lock = asyncio.Lock()
+
+    async def outputs(self) -> list[dict[str, str]]:
+        devices = await asyncio.to_thread(list_devices, self.executable)
+        return [
+            {"uid": device["uid"], "name": device["name"]}
+            for device in devices
+            if device["direction"] == "render" and not device["virtual_cable"]
+        ]
 
     def _read_diagnostics(self) -> dict[str, object]:
         with urllib.request.urlopen(DIAGNOSTICS_URL, timeout=1) as response:
@@ -55,6 +90,7 @@ class WindowsAudioService:
             return False
         return (
             self._process is process
+            and self._session_output == self.output_uid
             and process.returncode is None
             and value.get("platform") == "wasapi"
             and value.get("session") == session
@@ -79,6 +115,7 @@ class WindowsAudioService:
         if not await self._stop():
             return False
         self._session = uuid.uuid4().hex
+        self._session_output = self.output_uid
         try:
             with self.log_path.open("ab") as log:
                 launch = asyncio.create_task(
@@ -87,7 +124,7 @@ class WindowsAudioService:
                         "--input",
                         self.input_uid,
                         "--output",
-                        self.output_uid,
+                        self._session_output,
                         "--session",
                         self._session,
                         stdin=subprocess.DEVNULL,

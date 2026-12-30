@@ -64,12 +64,18 @@ class SettingsManagerTests(unittest.TestCase):
         self.assertEqual(self.manager.getSetting("missing", "fallback"), "fallback")
         self.assertIsNone(self.manager.getSetting("saved", "fallback"))
 
-    def test_write_errors_propagate_after_in_memory_update(self):
-        with patch.object(self.manager, "_write", side_effect=OSError("disk full")):
+    def test_write_errors_preserve_previous_settings_in_memory_and_on_disk(self):
+        self.manager.setSetting("value", 2)
+        with patch.object(Path, "replace", side_effect=OSError("disk full")):
             with self.assertRaisesRegex(OSError, "disk full"):
                 self.manager.setSetting("value", 3)
 
-        self.assertEqual(self.manager.getSetting("value"), 3)
+        self.assertEqual(self.manager.getSetting("value"), 2)
+        self.manager.read()
+        self.assertEqual(self.manager.getSetting("value"), 2)
+        self.assertEqual(
+            list(self.directory.iterdir()), [Path(self.manager.settings_path)]
+        )
 
 
 class SettingsNormalizationEdgeTests(unittest.TestCase):

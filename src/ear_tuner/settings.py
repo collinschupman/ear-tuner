@@ -1,6 +1,20 @@
 import json
 import os
+import tempfile
+from pathlib import Path
 from typing import TypedDict
+
+
+def write_atomic(path: Path, contents: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        pending = Path(temp.name)
+        try:
+            temp.write(contents)
+            temp.close()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
 
 
 class SettingsManager:
@@ -17,17 +31,16 @@ class SettingsManager:
         except (FileNotFoundError, json.JSONDecodeError):
             self._settings = {}
 
-    def _write(self) -> None:
-        os.makedirs(os.path.dirname(self.settings_path), exist_ok=True)
-        with open(self.settings_path, "w", encoding="utf-8") as file:
-            json.dump(self._settings, file, indent=2)
+    def _write(self, settings: dict) -> None:
+        write_atomic(Path(self.settings_path), json.dumps(settings, indent=2).encode())
 
     def getSetting(self, key: str, default=None):
         return self._settings.get(key, default)
 
     def setSetting(self, key: str, value) -> None:
-        self._settings[key] = value
-        self._write()
+        updated = {**self._settings, key: value}
+        self._write(updated)
+        self._settings = updated
 
 
 class EarTunerSettings(TypedDict):
