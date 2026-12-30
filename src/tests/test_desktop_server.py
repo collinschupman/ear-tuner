@@ -160,6 +160,33 @@ class DesktopServerTests(unittest.TestCase):
         self.assertEqual(self._request("GET", "/api/windows-output")[0], 404)
         self.assertEqual(self._request("POST", "/api/desktop-menu", "{}")[0], 403)
 
+    def test_on_demand_power_accepts_only_same_origin_profile_updates(self):
+        self.plugin.on_demand = True
+        self.plugin.audio_state = AsyncMock(return_value="stopped")
+        self.plugin.set_audio_service = AsyncMock()
+        self._start_server()
+        status = json.loads(self._request("GET", "/api/audio-service")[1])
+        self.assertTrue(status["onDemand"])
+        self.plugin.audio_state.return_value = "waiting_stereo"
+        paused = json.loads(self._request("GET", "/api/audio-service")[1])
+        self.assertTrue(paused["stereoUnavailable"])
+        self.assertFalse(paused["running"])
+        headers = {"Content-Type": "application/json"}
+        self.assertEqual(self._request("POST", "/api/ear-tuner", "{}", headers)[0], 403)
+        headers["Origin"] = f"http://{self.host}:{self.port}"
+        self.assertEqual(
+            self._request("POST", "/api/audio-service", '{"running": true}', headers)[
+                0
+            ],
+            404,
+        )
+        self.plugin.set_audio_service.assert_not_awaited()
+        self.assertEqual(
+            self._request("POST", "/api/ear-tuner", '{"enabled": true}', headers)[0],
+            200,
+        )
+        self.assertEqual(self.plugin.applied_values, [{"enabled": True}])
+
     def test_windows_output_is_explicit_and_does_not_offer_stop_audio(self):
         self.plugin.audio_state = AsyncMock(return_value="reconnecting")
         self.plugin.get_outputs = AsyncMock(
@@ -300,6 +327,41 @@ command("login-on", token, 503)
         self.assertFalse(self.thread.is_alive())
         self.assertEqual(len(self.plugin.loops), 5)
         self.assertTrue(all(loop is self.plugin.loops[0] for loop in self.plugin.loops))
+
+    def test_on_demand_quit_interrupts_a_pending_permission_request(self):
+        entered = threading.Event()
+        closing = asyncio.Event()
+
+        async def apply(_value):
+            entered.set()
+            await asyncio.wait_for(closing.wait(), 4)
+            return False
+
+        async def stop():
+            closing.set()
+            return True
+
+        self.plugin.on_demand = True
+        self.plugin.set_ear_tuner = apply
+        self.plugin.stop = stop
+        self._start_server()
+        headers = {
+            "Origin": f"http://{self.host}:{self.port}",
+            "Content-Type": "application/json",
+        }
+        responses = []
+        request = threading.Thread(
+            target=lambda: responses.append(
+                self._request("POST", "/api/ear-tuner", '{"enabled":true}', headers)[0]
+            )
+        )
+        request.start()
+        self.assertTrue(entered.wait(timeout=1))
+        self.server_holder[0].shutdown()
+        request.join(timeout=2)
+        self.thread.join(timeout=2)
+        self.assertEqual(responses, [503])
+        self.assertFalse(self.thread.is_alive())
 
     def test_shutdown_finishes_inflight_plugin_calls_before_stopping_the_loop(self):
         entered = threading.Event()

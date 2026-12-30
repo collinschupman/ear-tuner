@@ -19,7 +19,33 @@ For the optional
 use its separate build and launch instructions instead of the browser steps
 below. Both use the same audio backend, settings and single-instance lock.
 
-## Build and launch
+## Native Mac app
+
+Open Ear Tuner and adjust your profile. It starts **off**, even at login or when
+an earlier session used audio. Editing your profile needs no audio access. Turn
+on **Enable Ear Tuner** in the window or equalizer menu to process the current
+output. macOS may ask for system audio recording permission. Turning Ear Tuner
+off releases capture and leaves the controls available.
+
+The first start allows up to 45 seconds for audio to become ready, including
+time spent answering macOS. Quit interrupts that wait. If access is denied or
+times out, resolve the permission in **System Settings > Privacy & Security >
+Screen & System Audio Recording** and enable again. A failed first start does
+not retry in the background. After a successful start, reconnect attempts have a
+10-second readiness timeout.
+
+If a Bluetooth call switches an active output to mono, Ear Tuner releases the
+tap and waits for stereo. You can adjust your profile while paused. Turning off
+cancels resumption. Trying to enable for the first time on mono leaves Ear Tuner
+off until you explicitly retry on stereo. This is a format check, not headphone
+detection.
+
+Close hides the window by default. Choose **Show Ear Tuner** from the menu bar
+equalizer to reopen it. **Quit Ear Tuner** stops processing and removes the
+icon. See the
+[native build instructions](../experiments/eacp/README.md#native-macos-window-with-core-audio).
+
+## Browser build and launch
 
 Install the project's normal development dependencies, then:
 
@@ -68,17 +94,19 @@ retries the current macOS default and restores the saved profile. It never
 changes the system default. Stop with Ctrl+C or **Quit Ear Tuner**. The private
 tap and aggregate are removed, and normal audio resumes.
 
-- Disable in the UI for dry passthrough while the backend remains running.
-- Use **Stop Audio** in the desktop UI to stop the backend and release the
-  system-audio tap. **Start Audio** starts it again with the saved settings. The
-  desktop host and browser page remain open.
+- The separate **browser launcher** starts capture on launch. Disable there for
+  dry passthrough, or use **Stop Audio** to release the tap and **Start Audio**
+  to resume. The native Mac app uses just one power switch instead.
 - To capture app audio routed somewhere other than the macOS default output,
   change that app's output route back to the default output.
 - Only one desktop instance per user is allowed. Startup checks that native
   diagnostics match its child PID and random session before applying settings.
-- In the native window, **Keep running on close** is off by default. When on,
-  use the menu bar equalizer or Dock to reopen the controls. **Launch at login**
-  is a separate opt-in for a packaged app in a stable location. It adds
+  The audio helper watches a pipe owned by the host and exits if the host dies.
+  Hiding the window or replacing a crashed window does not close this pipe.
+- In the native window, **Keep running on close** is on by default when the menu
+  bar is available. Turn it off to restore the Dock icon and quit on close.
+  **Launch at login** is a separate opt-in for a packaged app in a stable
+  location. It adds
   `~/Library/LaunchAgents/com.collinschupman.EarTuner.preview.login.plist`
   without `KeepAlive`; uncheck it to remove the entry.
 
@@ -87,7 +115,60 @@ Logs are in `~/Library/Logs/Ear Tuner/desktop.log` and `native.log`. Missing
 devices, unsupported output formats, permissions, and control-port conflicts are
 startup failures, not simulated audio success.
 
+If enabling fails, the window stays available. Check the selected stereo output
+and system audio recording permission, then turn Ear Tuner on again. The browser
+launcher reports startup failures in the terminal.
+
 ## Validation
+
+### Automated desktop checks
+
+With the
+[native window prerequisites](../experiments/eacp/README.md#native-macos-window-with-core-audio)
+in place, run `pnpm run test:macos` from a signed-in Mac desktop. This builds
+the app, checks the Core Audio callback against synthetic buffers and exercises
+the desktop host with simulated devices, including an output handoff, a
+stereo-to-mono call, permission delay/denial and a silent stream. It force-stops
+a disposable test host and checks that the native helper exits in its audio-free
+`--check-host` mode. It opens, hides, reopens and closes the native window using
+a temporary saved-on profile. It cannot launch the audio backend, play tones or
+request recording access.
+
+### Optional live check
+
+After the offline build, quit Ear Tuner, pause other audio and set a low
+listening volume. **Only run this when ready to process system audio.** The
+source launcher may need its own macOS system audio recording permission,
+separate from the packaged app. Choose one command:
+
+```bash
+pnpm run test:macos:live
+# Or, with a 30-second window to manually switch the default stereo output:
+pnpm run test:macos:live --switch-output
+```
+
+The test plays one-second, -40 dBFS stereo tones. It compares a dry callback
+(both modes Off) with Strong Quiet Sounds, checks the new output if requested,
+simulates wake while on and off, and checks disable, re-enable and quit. The
+live probe counts non-silent stereo frames that pass unchanged or increase by
+more than 25% in both channels. Each measurement requires at least a quarter
+second of matching frames from the same owned process. No captured samples are
+saved. The test uses temporary settings, never changes the default output, and
+prints native startup and cleanup diagnostics on exit.
+
+These checks measure the callback, not what reached your ears. Listen for
+silence, doubled audio or dropouts, and confirm the off references sound the
+same. Physical sleep/wake, actual device changes and packaged-app permission
+prompts still need a person.
+
+For packaged testing, wait more than 10 seconds before approving the first
+system audio prompt. Separately check denial and retry where permissions allow.
+During a headset call, confirm that speech remains audible when stereo is
+unavailable, that tuning resumes when stereo returns, and that switching off
+during a second call prevents resumption. These checks require real devices; the
+offline helper cannot verify what plays through a headset.
+
+### Individual development checks
 
 ```bash
 cmake -S native -B native/build-current -DCMAKE_BUILD_TYPE=Release
@@ -124,6 +205,6 @@ For real-device acceptance, test the listening sample and another application,
 per-ear settings, dry passthrough, extended playback without dropouts, default
 output changes, device disconnect/reconnect, permission denial, duplicate
 launches, and Ctrl+C/SIGTERM cleanup. Sleep and wake while playing and while
-explicitly stopped. Test menu bypass, close/reopen, Quit and both login settings
+explicitly stopped. Test menu power, close/reopen, Quit and both login settings
 across sign-in. Confirm that no private aggregate remains and that normal output
 resumes when Ear Tuner stops.

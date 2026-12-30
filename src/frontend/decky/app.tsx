@@ -552,19 +552,33 @@ function SamplePlayer({
   )
 }
 
+export type OnDemandPower = {
+  description: (enabled: boolean) => string
+  busy: boolean
+  paused?: boolean
+  error?: string
+}
+
 export default App
 export function App({
   deckyUi,
   onOpenInfo,
   quickAccessVisible = true,
+  onDemandPower,
 }: {
   deckyUi: DeckyUiComponents
   onOpenInfo?: () => void
   quickAccessVisible?: boolean
+  onDemandPower?: OnDemandPower
 }) {
   const settings = useEarTunerSettings(quickAccessVisible)
   const hydrated = settings !== null
   const guideButtonRef = React.useRef<HTMLDivElement>(null)
+  const captureOff = !!onDemandPower && settings?.value.enabled === false
+
+  React.useEffect(() => {
+    if (captureOff) stopAuditionSample()
+  }, [captureOff])
 
   React.useEffect(() => {
     if (!quickAccessVisible || !hydrated || !pendingGuideRestore) return
@@ -621,6 +635,10 @@ export function App({
     )
   }
   const { enabled, separate_channels: separateChannels } = settings.value
+  const canTune = enabled || !!onDemandPower
+  const powerBusy =
+    !!onDemandPower && (settings.powerPending || onDemandPower.busy)
+  const error = onDemandPower?.error ?? settings.error
   return (
     <Focusable
       actionDescriptionMap={{
@@ -641,14 +659,22 @@ export function App({
           <p className="earTunerIntroduction">{PRODUCT_SUMMARY}</p>
           <ToggleField
             label="Enable Ear Tuner"
-            description={enabled ? 'Enabled' : 'Disabled'}
+            description={
+              onDemandPower && settings.powerPending && !onDemandPower.busy
+                ? enabled
+                  ? 'Starting...'
+                  : 'Stopping...'
+                : (onDemandPower?.description(enabled) ??
+                  (enabled ? 'Enabled' : 'Disabled'))
+            }
             tooltip="Enable Ear Tuner for the current audio output."
             checked={enabled}
+            disabled={powerBusy}
             onChange={(value) => editSettings({ enabled: value })}
           />
-          {settings.error && (
+          {error && (
             <div className="sampleError" role="alert">
-              {settings.error}
+              {error}
             </div>
           )}
         </PanelSection>
@@ -656,7 +682,10 @@ export function App({
           <p>Play audio from a game, or use the sample below while tuning.</p>
         </div>
         <PanelSection title="Listening Sample">
-          <SamplePlayer deckyUi={deckyUi} enabled={enabled} />
+          <SamplePlayer
+            deckyUi={deckyUi}
+            enabled={enabled && !powerBusy && !onDemandPower?.paused}
+          />
         </PanelSection>
         <div className="earTunerUsageInstructions">
           <p>
@@ -669,7 +698,7 @@ export function App({
             label={SEPARATE_EARS_LABEL}
             tooltip="Use different focus modes and strengths for the left and right ears."
             checked={separateChannels}
-            disabled={!enabled}
+            disabled={!canTune}
             onChange={(value) => editSettings({ separate_channels: value })}
           />
         </PanelSection>
@@ -677,7 +706,7 @@ export function App({
           deckyUi={deckyUi}
           channel="left"
           name={separateChannels ? 'Left ear' : 'Both ears'}
-          enabled={enabled}
+          enabled={canTune}
           mode={settings.value.left_mode}
           level={settings.value.left_level}
           onModeChange={(mode) => editSettings({ left_mode: mode })}
@@ -688,7 +717,7 @@ export function App({
             deckyUi={deckyUi}
             channel="right"
             name="Right ear"
-            enabled={enabled}
+            enabled={canTune}
             mode={settings.value.right_mode}
             level={settings.value.right_level}
             onModeChange={(mode) => editSettings({ right_mode: mode })}

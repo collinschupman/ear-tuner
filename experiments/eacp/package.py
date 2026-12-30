@@ -96,7 +96,7 @@ def stage(work: Path) -> Path:
         plist = app / "Contents/Info.plist"
         info = plistlib.loads(plist.read_bytes())
         info.update(
-            NSAudioCaptureUsageDescription="Ear Tuner processes system audio for playback through your headphones.",
+            NSAudioCaptureUsageDescription="Ear Tuner uses system audio to tune playback on your current output. Audio is processed locally, not saved. Turn off Ear Tuner to stop.",
             LSMinimumSystemVersion="14.2",
             LSUIElement=True,
         )

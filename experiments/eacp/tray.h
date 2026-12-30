@@ -7,6 +7,8 @@
 
 #if defined(__APPLE__)
 #import <AppKit/AppKit.h>
+#include <eacp/Core/ObjC/ObjC.h>
+#include <eacp/Graphics/Helpers/ImageConversion-macOS.h>
 #elif defined(_WIN32)
 #include <eacp/Core/Utils/WinInclude.h>
 #include <eacp/Graphics/Helpers/ImageConversion-Windows.h>
@@ -41,10 +43,13 @@ class DesktopTray {
     {
         const auto image = TrayImage();
 #if defined(__APPLE__)
-        icon.setIcon(image);
-        icon.setTooltip("Ear Tuner");
-        // The Dock and application menu remain available even on a crowded menu bar.
-        eacp::Apps::setDockIconVisible(true);
+        // EACP's tray wrapper doesn't expose the status item for reachability checks.
+        icon.reset([[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength]);
+        auto *symbol = eacp::Graphics::toNSImage(image);
+        [symbol setSize:NSMakeSize(18, 18)];
+        [symbol setTemplate:YES];
+        icon.get().button.image = symbol;
+        icon.get().button.toolTip = @"Ear Tuner";
         eacp::Apps::setReopenHandler(this->show);
 #elif defined(_WIN32)
         // EACP's Windows tray does not expose whether Explorer accepted the icon.
@@ -92,6 +97,9 @@ class DesktopTray {
     {
 #if defined(__APPLE__)
         eacp::Apps::setReopenHandler({});
+        if (icon) {
+            [[NSStatusBar systemStatusBar] removeStatusItem:icon.get()];
+        }
 #elif defined(_WIN32)
         if (listening) {
             Shell_NotifyIconW(NIM_DELETE, &notification);
@@ -110,9 +118,7 @@ class DesktopTray {
     bool Reachable()
     {
 #if defined(__APPLE__)
-        return NSApp.activationPolicy == NSApplicationActivationPolicyRegular &&
-               NSApp.mainMenu.numberOfItems > 0 &&
-               [NSApp.mainMenu itemAtIndex:0].submenu.numberOfItems > 0;
+        return icon.get().visible && icon.get().button.image && icon.get().menu.numberOfItems > 0;
 #elif defined(_WIN32)
         if (!listening || !notification.hIcon || !GetSubMenu(GetMenu(notification.hWnd), 0)) {
             return false;
@@ -125,7 +131,9 @@ class DesktopTray {
 #endif
     }
 
-#if defined(__linux__)
+#if defined(__APPLE__)
+    void ActivateForSmokeTest() { [icon.get().menu performActionForItemAtIndex:0]; }
+#elif defined(__linux__)
     void ActivateForSmokeTest() { g_signal_emit_by_name(icon, "activate"); }
 #endif
 
@@ -157,10 +165,12 @@ class DesktopTray {
         eacp::Graphics::MenuBar bar;
         bar.add(menu);
 #if defined(__APPLE__)
-        icon.setMenu(menu);
         bar.add(eacp::Graphics::standardEditMenu());
 #endif
         eacp::Graphics::setApplicationMenuBar(bar, window);
+#if defined(__APPLE__)
+        icon.get().menu = [[NSApp.mainMenu.itemArray.firstObject.submenu copy] autorelease];
+#endif
 #endif
     }
 
@@ -169,7 +179,7 @@ class DesktopTray {
     eacp::Callback show;
 
 #if defined(__APPLE__)
-    eacp::Graphics::TrayIcon icon;
+    eacp::ObjC::Ptr<NSStatusItem> icon;
 #elif defined(_WIN32)
     NOTIFYICONDATAW notification{};
     bool listening = false;

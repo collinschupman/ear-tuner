@@ -1,10 +1,13 @@
 import React from 'react'
 
-import { stopAuditionSample } from '../decky/app'
+import { stopAuditionSample, type OnDemandPower } from '../decky/app'
 import { WindowsOutputControl } from './windows_output_control'
 
 type AudioStatus =
   | 'unknown'
+  | 'starting'
+  | 'startFailed'
+  | 'noStereo'
   | 'unsupported'
   | 'running'
   | 'stopped'
@@ -14,10 +17,11 @@ type AudioStatus =
 export function AudioServiceControl({
   children,
 }: {
-  children: React.ReactNode
+  children: React.ReactNode | ((power?: OnDemandPower) => React.ReactNode)
 }) {
   const [status, setStatus] = React.useState<AudioStatus>('unknown')
   const [windowsOutput, setWindowsOutput] = React.useState(false)
+  const [onDemand, setOnDemand] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState('')
 
@@ -43,10 +47,21 @@ export function AudioServiceControl({
           throw new Error('Invalid audio service status')
         }
         if (active) {
+          setOnDemand('onDemand' in value && value.onDemand === true)
           setWindowsOutput(
             'windowsOutput' in value && value.windowsOutput === true,
           )
-          if ('unavailable' in value && value.unavailable === true) {
+          if ('starting' in value && value.starting === true) {
+            setStatus('starting')
+          } else if ('startFailed' in value && value.startFailed === true) {
+            setStatus('startFailed')
+          } else if (
+            'stereoUnavailable' in value &&
+            value.stereoUnavailable === true
+          ) {
+            setStatus('noStereo')
+            stopAuditionSample()
+          } else if ('unavailable' in value && value.unavailable === true) {
             setStatus('unavailable')
           } else if ('reconnecting' in value && value.reconnecting === true) {
             setStatus('reconnecting')
@@ -64,9 +79,11 @@ export function AudioServiceControl({
     }
     void refresh()
     const timer = window.setInterval(refresh, 3000)
+    window.addEventListener('ear-tuner:settings', refresh)
     return () => {
       active = false
       window.clearInterval(timer)
+      window.removeEventListener('ear-tuner:settings', refresh)
     }
   }, [busy, status === 'unsupported'])
 
@@ -91,18 +108,48 @@ export function AudioServiceControl({
     }
   }
 
+  const power: OnDemandPower | undefined = onDemand
+    ? {
+        busy: status === 'starting',
+        paused:
+          status === 'noStereo' ||
+          status === 'reconnecting' ||
+          status === 'unavailable',
+        description(enabled) {
+          if (status === 'starting')
+            return 'Starting... Allow system audio recording if macOS asks.'
+          if (status === 'noStereo')
+            return enabled
+              ? 'Paused. Ear Tuner will resume when stereo returns after a call. Turn off to cancel.'
+              : 'Off. Select a stereo output or end the call, then enable again.'
+          if (enabled && status === 'reconnecting')
+            return 'Reconnecting to the Mac output...'
+          if (status === 'unavailable') return 'Cannot confirm audio status.'
+          return enabled
+            ? 'Processing Mac audio. Turn off to stop capture.'
+            : 'Off. Enabling uses system audio access to tune what you hear.'
+        },
+        error:
+          status === 'startFailed'
+            ? 'Could not start audio. Check your stereo output and Ear Tuner in System Settings > Privacy & Security > Screen & System Audio Recording, then enable again.'
+            : undefined,
+      }
+    : undefined
+  const controls = typeof children === 'function' ? children(power) : children
   return (
     <>
       {windowsOutput ? (
         <WindowsOutputControl reconnecting={status === 'reconnecting'} />
       ) : (
-        status !== 'unsupported' && (
+        !onDemand &&
+        status !== 'unsupported' &&
+        status !== 'unknown' && (
           <section className="deckyPreviewSection">
             <h2>Audio service</h2>
             <div className="deckyPreviewSectionContent">
               <button
                 className="deckyPreviewButtonItem"
-                disabled={busy || status === 'unknown'}
+                disabled={busy}
                 onClick={() => void setRunning(status === 'stopped')}
               >
                 {busy
@@ -112,11 +159,12 @@ export function AudioServiceControl({
                     : 'Stop Audio'}
               </button>
               <small>
-                {status === 'reconnecting'
-                  ? 'Reconnecting to audio. Stop Audio cancels retries.'
-                  : status === 'stopped'
-                    ? 'Audio is stopped. Start Audio to try again.'
-                    : 'Stop audio to release the system audio capture.'}
+                {status === 'reconnecting' &&
+                  'Reconnecting to audio. Stop Audio cancels retries.'}
+                {status === 'stopped' &&
+                  'Audio is stopped. Start Audio to try again.'}
+                {status === 'running' &&
+                  'Stop audio to release the system audio capture.'}
               </small>
             </div>
           </section>
@@ -128,7 +176,7 @@ export function AudioServiceControl({
         </small>
       )}
       {error && <small role="alert">{error}</small>}
-      {status !== 'stopped' && children}
+      {(onDemand || status !== 'stopped') && controls}
     </>
   )
 }

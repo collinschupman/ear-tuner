@@ -18,6 +18,10 @@ struct CoreAudioState {
     std::array<float, kMaximumFrames> mLeft{};
     std::array<float, kMaximumFrames> mRight{};
     std::atomic<uint32_t> mCallbacks{0};
+    // Enabled before device start only for the opt-in live smoke test.
+    bool mProbeEnabled = false;
+    std::atomic<uint32_t> mDryFrames{0};
+    std::atomic<uint32_t> mBoostedFrames{0};
     // A fatal buffer error remains latched until the runtime is recreated.
     std::atomic<bool> mBufferError{false};
 };

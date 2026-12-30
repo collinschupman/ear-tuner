@@ -36,10 +36,13 @@ function BrowserPreview() {
             </button>
           )}
           <AudioServiceControl>
-            <App
-              deckyUi={previewDeckyUi}
-              onOpenInfo={() => setShowInfo(true)}
-            />
+            {(power) => (
+              <App
+                deckyUi={previewDeckyUi}
+                onDemandPower={power}
+                onOpenInfo={() => setShowInfo(true)}
+              />
+            )}
           </AudioServiceControl>
         </>
       )}

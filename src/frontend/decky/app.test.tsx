@@ -531,6 +531,58 @@ describe('Ear Tuner frontend', () => {
     })
   })
 
+  it('lets Mac users tune while off and starts only on explicit enable', async () => {
+    currentSettings = { ...initialSettings, enabled: false }
+    const { App } = await import('./app')
+    const user = userEvent.setup()
+    render(
+      <App
+        deckyUi={previewDeckyUi}
+        onDemandPower={{
+          busy: false,
+          description: (on) => (on ? 'Processing' : 'Off'),
+        }}
+      />,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Strong' }))
+    await waitFor(() => expect(currentSettings.left_level).toBe(3))
+    expect(currentSettings.enabled).toBe(false)
+    settingsSavePending = true
+    const toggle = screen.getByRole('checkbox', { name: /Enable Ear Tuner/ })
+    await user.click(toggle)
+    expect(toggle.hasAttribute('disabled')).toBe(true)
+    expect(screen.getByText('Starting...')).toBeTruthy()
+    await act(async () => completePendingSettingsSave?.(true))
+    expect(currentSettings.enabled).toBe(true)
+    expect(screen.getByText('Processing')).toBeTruthy()
+  })
+
+  it('lets desktop users set each ear by clicking a strength label', async () => {
+    const user = await renderApp()
+    await user.click(
+      screen.getByRole('checkbox', { name: /Adjust Ears Separately/ }),
+    )
+    await user.click(screen.getAllByRole('button', { name: 'Strong' })[1])
+
+    const sliders = screen.getAllByRole('slider', { name: 'Adjustment level' })
+    expect(
+      sliders.map((slider) => slider.getAttribute('aria-valuetext')),
+    ).toEqual(['Medium', 'Strong'])
+    await waitFor(() => {
+      expect(currentSettings).toMatchObject({
+        separate_channels: true,
+        left_level: 2,
+        right_level: 3,
+      })
+    })
+
+    await user.click(screen.getByRole('checkbox', { name: /Enable Ear Tuner/ }))
+    const weak = screen.getAllByRole('button', { name: 'Weak' })[0]
+    expect(weak.hasAttribute('disabled')).toBe(true)
+    await user.click(weak)
+    expect(sliders[0].getAttribute('aria-valuetext')).toBe('Medium')
+  })
+
   it('applies and persists a selected focus mode', async () => {
     const user = await renderApp()
 

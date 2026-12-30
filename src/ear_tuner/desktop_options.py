@@ -70,8 +70,11 @@ def _login_file(executable: Path) -> tuple[Path, bytes]:
 
 
 class DesktopOptions:
-    def __init__(self, directory: Path):
-        self._background = directory / "keep-running"
+    def __init__(self, directory: Path, *, background_by_default: bool = False):
+        self._background_by_default = background_by_default
+        self._background = directory / (
+            "quit-on-close" if background_by_default else "keep-running"
+        )
         self._devices = directory / "windows-devices.json"
         self.executable = _login_executable()
 
@@ -99,10 +102,10 @@ class DesktopOptions:
 
     @property
     def background(self) -> bool:
-        return self._background.is_file()
+        return self._background.is_file() != self._background_by_default
 
     def set_background(self, enabled: bool) -> None:
-        if enabled:
+        if enabled != self._background_by_default:
             _write(self._background, b"")
         else:
             self._background.unlink(missing_ok=True)

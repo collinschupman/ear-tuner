@@ -12,6 +12,10 @@
 
 #include "tray.h"
 
+#if defined(__APPLE__)
+#include <unistd.h>
+#endif
+
 namespace {
 bool smokeTest = false;
 int port = 5173;
@@ -95,6 +99,12 @@ struct Desktop {
 
     void Poll()
     {
+#if defined(__APPLE__)
+        if (getppid() == 1) {
+            eacp::Apps::quit();
+            return;
+        }
+#endif
         if (const bool available = tray->Reachable(); available != reachable) {
             reachable = available;
             UpdateMenu();
@@ -120,6 +130,12 @@ struct Desktop {
         request.headers["Content-Type"] = "application/json";
         request.headers["X-Ear-Tuner-Window"] = token;
         request.timeout = eacp::Time::MS{5000};
+#if defined(__APPLE__)
+        if (action == "enable" || action == "bypass") {
+            request.timeout = eacp::Time::MS{60000};
+            scope.callAfter(eacp::Time::MS{0}, [this] { UpdateMenu(); });
+        }
+#endif
         request.connectTimeout = eacp::Time::MS{1000};
         request.followRedirects = false;
         request.maxResponseSize = 2048;
@@ -135,7 +151,7 @@ struct Desktop {
                     const auto json = Miro::Json::parse(response.content);
                     MenuState next{json["audio"].asString(), json["background"].asBool(),
                                    json["login"].asBool(), json["canLogin"].asBool()};
-                    if (next != state) {
+                    if (next != state || action == "enable" || action == "bypass") {
                         state = std::move(next);
                         UpdateMenu();
                     }
@@ -152,6 +168,14 @@ struct Desktop {
             }
             std::cerr << "Desktop command " << action << " failed (" << response.statusCode
                       << "): " << response.error << '\n';
+#if defined(__APPLE__)
+            if (!smokeTest && (action == "enable" || action == "bypass")) {
+                UpdateMenu();
+                Show();
+                Send("status");
+                return;
+            }
+#endif
             state = {};
             UpdateMenu();
             if (hidden) {
@@ -177,6 +201,28 @@ struct Desktop {
         const auto label = [&menu](std::string title) {
             menu.add(MenuItem::withAction(std::move(title), {}, {}, [] { return false; }));
         };
+#if defined(__APPLE__)
+        if (pending == "enable" || state.audio == "starting") {
+            label("Starting... Allow system audio if asked");
+        } else if (pending == "bypass") {
+            label("Stopping audio...");
+        } else if (state.audio == "waiting_stereo" || state.audio == "no_stereo") {
+            label("Stereo output unavailable");
+            if (state.audio == "waiting_stereo") {
+                menu.add(MenuItem::withAction("Disable Ear Tuner", [this] { Send("bypass"); }));
+            } else {
+                menu.add(MenuItem::withAction("Enable Ear Tuner", [this] { Send("enable"); }));
+            }
+        } else if (state.audio == "enabled" || state.audio == "reconnecting") {
+            label(state.audio == "enabled" ? "Processing: On" : "Reconnecting to audio...");
+            menu.add(MenuItem::withAction("Disable Ear Tuner", [this] { Send("bypass"); }));
+        } else if (state.audio == "stopped" || state.audio == "start_failed") {
+            label(state.audio == "stopped" ? "Processing: Off" : "Audio failed to start");
+            menu.add(MenuItem::withAction("Enable Ear Tuner", [this] { Send("enable"); }));
+        } else {
+            label("Audio status unavailable");
+        }
+#else
         if (state.audio == "enabled") {
             label("Processing: On");
             menu.add(MenuItem::withAction("Bypass processing", [this] { Send("bypass"); }));
@@ -190,6 +236,7 @@ struct Desktop {
         } else {
             label("Audio status unavailable");
         }
+#endif
         menu.addSeparator();
         if (!state.audio.empty()) {
             if (reachable || state.background) {
@@ -213,6 +260,12 @@ struct Desktop {
         menu.add(MenuItem::withAction(
             "Quit Ear Tuner", [] { eacp::Apps::quit(); }, eacp::Graphics::commandKey("q")));
         tray->SetMenu(std::move(menu));
+#if defined(__APPLE__)
+        const bool menuOnly = (state.audio.empty() || state.background) && tray->Reachable();
+        if (menuOnly != (NSApp.activationPolicy == NSApplicationActivationPolicyAccessory)) {
+            eacp::Apps::setDockIconVisible(!menuOnly);
+        }
+#endif
     }
 
     void CheckPage()
@@ -220,6 +273,13 @@ struct Desktop {
         std::string ready =
             "document.body.innerText.includes('Enable Ear Tuner') && "
             "document.body.innerText.includes('Adjust Ears Separately')";
+#if defined(__APPLE__)
+        if (tray) {
+            ready +=
+                " && document.body.innerText.includes('Off. Enabling uses system audio')"
+                " && !document.body.innerText.toLowerCase().includes('audio service')";
+        }
+#endif
 #if defined(__linux__)
         if (tray) {
             ready += " && document.body.innerText.includes('Desktop menu')";
@@ -257,12 +317,24 @@ struct Desktop {
 
     void CheckMenu()
     {
-        if (!state.background || state.login || state.audio != "bypassed") {
+#if defined(__APPLE__)
+        const auto expectedAudio = "stopped";
+#else
+        const auto expectedAudio = "bypassed";
+#endif
+        if (!state.background || state.login || state.audio != expectedAudio) {
             std::cerr << "Unexpected offline menu state\n";
             eacp::Apps::quit(1);
             return;
         }
         const bool available = tray->Reachable();
+#if defined(__APPLE__)
+        if (!available || NSApp.activationPolicy != NSApplicationActivationPolicyAccessory) {
+            std::cerr << "Expected a menu-bar-only Mac window\n";
+            eacp::Apps::quit(1);
+            return;
+        }
+#endif
         if (!available && std::getenv("EAR_TUNER_SMOKE_REQUIRE_TRAY")) {
             scope.callAfter(eacp::Time::MS{100}, [this] { CheckMenu(); });
             return;
@@ -274,10 +346,7 @@ struct Desktop {
                 eacp::Apps::quit(1);
                 return;
             }
-#if defined(__APPLE__)
-            auto *menu = [NSApp.mainMenu itemAtIndex:0].submenu;
-            [menu performActionForItemAtIndex:0];
-#elif defined(_WIN32)
+#if defined(_WIN32)
             const auto hwnd = static_cast<HWND>(window.getHandle());
             SendMessageW(hwnd, WM_COMMAND, GetMenuItemID(GetSubMenu(GetMenu(hwnd), 0), 0), 0);
 #else
@@ -311,6 +380,13 @@ struct Desktop {
             eacp::Apps::quit(1);
             return;
         }
+#if defined(__APPLE__)
+        if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular) {
+            std::cerr << "Disabling background mode did not restore the Dock icon\n";
+            eacp::Apps::quit(1);
+            return;
+        }
+#endif
         CloseForSmokeTest();
     }
 };

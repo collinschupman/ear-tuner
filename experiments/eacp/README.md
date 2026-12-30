@@ -16,8 +16,9 @@ Artifacts expire after 14 days. These are test builds, not signed releases.
 Use stereo headphones at low volume, with other Ear Tuner instances stopped.
 
 - **macOS 14.2+, Apple Silicon:** extract the inner ZIP in Finder and open Ear
-  Tuner.app. It is ad-hoc signed, not notarized; Gatekeeper may block it. Allow
-  system audio capture if prompted. See [macOS notes](../../docs/MACOS.md).
+  Tuner.app. It is ad-hoc signed, not notarized; Gatekeeper may block it. Only
+  **Enable Ear Tuner** starts system audio capture. See
+  [macOS notes](../../docs/MACOS.md).
 - **Windows x64:** install WebView2, the Visual C++ x64 runtime and
   [VB-CABLE](https://vb-audio.com/Cable/) if needed. Extract the entire inner
   ZIP, run Ear Tuner.exe and choose CABLE Output and your physical headphones by
@@ -39,18 +40,21 @@ not capture audio, test drivers or register a login item.
 
 ## Closing and recovery
 
-**Minimize** to keep listening. **Close** quits by default. Open the equalizer
-icon in the macOS menu bar or right-click the tray icon on Windows or Linux. The
-same controls are available in the app menu on Mac and Windows and under
-**Desktop menu** on Linux. The menu shows audio status and offers:
+**Minimize** to keep listening. **Close** hides the controls by default on Mac
+and quits by default on Windows and Linux. Open the equalizer icon in the macOS
+menu bar or right-click the tray icon on Windows or Linux. The same controls are
+available in the app menu on Mac and Windows and under **Desktop menu** on
+Linux. The menu shows audio status and offers:
 
-- **Enable processing** or **Bypass processing** changes the saved power setting
-  without disconnecting the audio route.
-- **Keep running on close** (off by default) makes Close hide the controls and
-  stop the listening sample. Choose **Show Ear Tuner** to reopen the same
-  session. The Dock can also reopen the Mac window. On Linux this requires an
-  XEmbed tray; without one Close quits. Losing tray access on Windows or Linux
-  brings hidden controls back.
+- On Mac, **Enable Ear Tuner** starts capture and **Disable Ear Tuner** releases
+  it. On Windows and Linux **Enable processing** or **Bypass processing**
+  changes the saved power setting without disconnecting the route.
+- **Keep running on close** makes Close hide the controls and stop the listening
+  sample. Choose **Show Ear Tuner** to reopen the same session. On Mac this
+  option removes Ear Tuner from the Dock and Command-Tab; use the menu bar
+  equalizer to reopen it or quit. On Linux this requires an XEmbed tray; without
+  one Close quits. Losing tray access on Windows or Linux brings hidden controls
+  back.
 - **Launch at login** (off by default) starts the packaged app with its window
   visible at the next sign-in. This is independent of Close. Put the app in a
   stable location first. The option is unavailable for source builds, a
@@ -60,8 +64,8 @@ same controls are available in the app menu on Mac and Windows and under
   operation is enabled. No always-running system service is installed.
 
 After sleep or a device interruption the host checks the audio connection and
-reapplies the last confirmed settings. **Stop Audio** on Mac or Linux cancels
-retries until **Start Audio** or a new launch. If a window crashes after loading
+reapplies the last confirmed settings. Disabling Ear Tuner on Mac or choosing
+**Stop Audio** on Linux cancels retries. If a window crashes after loading
 settings, the host keeps audio running and reopens the controls once. If the
 replacement fails, or a window never loads settings within 30 seconds, the host
 reports the error and shuts down.
@@ -110,13 +114,12 @@ pnpm run start:macos:window
 
 After building, you can also double-click `Ear Tuner.command` in this folder.
 This is a source prototype, not a signed app bundle. Start with stereo
-headphones at low volume. Allow system audio capture if macOS prompts. The
-launcher restores the existing desktop settings, starts the Core Audio host,
-then opens the window on a dedicated loopback port. Do not run the browser
-launcher alongside it. Use **Stop Audio** to release the tap and **Start Audio**
-to resume. Disabling processing alone keeps dry passthrough. Use **Quit Ear
-Tuner** or Ctrl+C in the launcher to stop the host. If startup fails, check the
-launcher terminal and `~/Library/Logs/Ear Tuner/`.
+headphones at low volume. The window opens on a dedicated loopback port with
+your saved tuning and capture off, including at login. Choose **Enable Ear
+Tuner** and allow system audio capture if macOS prompts. Do not run the browser
+launcher alongside it. Use **Quit Ear Tuner** or Ctrl+C in the launcher to stop
+the host. If startup fails, check the launcher terminal and
+`~/Library/Logs/Ear Tuner/`.
 
 ### Windows window with WASAPI
 

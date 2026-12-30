@@ -145,6 +145,7 @@ def _serve_desktop_server(
 ) -> None:
     web_root = os.path.join(script_directory, "dist-web")
     plugin = create_plugin()
+    on_demand = getattr(plugin, "on_demand", False) is True
     window_ready = threading.Event()
     menu_token = secrets.token_urlsafe(32) if window_command and options else ""
 
@@ -211,7 +212,10 @@ def _serve_desktop_server(
             if (
                 request_path == "/api/audio-service"
                 and isinstance(plugin, DesktopStatus)
-                and isinstance(plugin, (DesktopAudioControl, DesktopOutputControl))
+                and (
+                    on_demand
+                    or isinstance(plugin, (DesktopAudioControl, DesktopOutputControl))
+                )
             ):
                 state = asyncio.run_coroutine_threadsafe(
                     plugin.audio_state(), loop
@@ -220,6 +224,10 @@ def _serve_desktop_server(
                     200,
                     {
                         "running": state in ("enabled", "bypassed"),
+                        "onDemand": on_demand,
+                        "starting": state == "starting",
+                        "startFailed": state == "start_failed",
+                        "stereoUnavailable": state in ("waiting_stereo", "no_stereo"),
                         "reconnecting": state == "reconnecting",
                         "unavailable": state == "unavailable",
                         "windowsOutput": isinstance(plugin, DesktopOutputControl),
@@ -252,8 +260,11 @@ def _serve_desktop_server(
                 ):
                     self.send_error(403)
                     return
-            elif output:
-                if not isinstance(plugin, DesktopOutputControl):
+            elif output or on_demand:
+                if output and not isinstance(plugin, DesktopOutputControl):
+                    self.send_error(404)
+                    return
+                if on_demand and request_path != "/api/ear-tuner":
                     self.send_error(404)
                     return
                 if (
@@ -267,7 +278,7 @@ def _serve_desktop_server(
                 return
             try:
                 if (
-                    audio_control or menu or output
+                    audio_control or menu or output or on_demand
                 ) and self.headers.get_content_type() != "application/json":
                     raise ValueError("desktop commands require application/json")
                 size = int(self.headers.get("Content-Length", "0"))
@@ -340,11 +351,18 @@ def _serve_desktop_server(
     finally:
         if not startup.done():
             startup.cancel()
+        # Quit must interrupt an in-flight Mac permission wait before joining
+        # the HTTP thread that requested it.
+        shutdown = (
+            asyncio.run_coroutine_threadsafe(plugin.stop(), loop) if on_demand else None
+        )
         try:
             if server is not None:
                 server.server_close()
         finally:
-            stopped = asyncio.run_coroutine_threadsafe(plugin.stop(), loop).result()
+            if shutdown is None:
+                shutdown = asyncio.run_coroutine_threadsafe(plugin.stop(), loop)
+            stopped = shutdown.result()
             if not stopped:
                 logger.error("Audio service did not confirm shutdown")
     if not stopped:

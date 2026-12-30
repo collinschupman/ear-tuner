@@ -26,7 +26,11 @@ type Persistence = {
   get: () => Promise<EarTunerSettings>
   set: (value: EarTunerUpdate) => Promise<boolean>
 }
-type SettingsView = { value: EarTunerSettings; error: string | null }
+type SettingsView = {
+  value: EarTunerSettings
+  error: string | null
+  powerPending: boolean
+}
 type Edit = Partial<EarTunerSettings>
 
 let persistence: Persistence = {
@@ -119,7 +123,12 @@ function currentSettings(): EarTunerSettings {
 }
 
 function publish() {
-  const view = { value: currentSettings(), error }
+  const view = {
+    value: currentSettings(),
+    error,
+    powerPending:
+      queued?.enabled !== undefined || inFlight?.enabled !== undefined,
+  }
   for (const listener of listeners) listener(view)
 }
 

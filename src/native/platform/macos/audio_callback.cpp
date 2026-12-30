@@ -2,6 +2,7 @@
 
 #include "ear_tuner/audio_block_processor.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace {
@@ -71,6 +72,22 @@ OSStatus ProcessCoreAudio(AudioDeviceID, const AudioTimeStamp *, const AudioBuff
     ProcessAudioBlock(state.mControl, state.mProcessor, state.mLeft.data(), state.mRight.data(),
                       state.mLeft.data(), state.mRight.data(), frames,
                       static_cast<float>(state.mSampleRate));
+    if (state.mProbeEnabled) {
+        uint32_t dry = 0;
+        uint32_t boosted = 0;
+        for (uint32_t frame = 0; frame < frames; ++frame) {
+            const auto left = leftIn.mSamples[frame * leftIn.mStride];
+            const auto right = rightIn.mSamples[frame * rightIn.mStride];
+            if (std::abs(left) < 0.0001f || std::abs(right) < 0.0001f) {
+                continue;
+            }
+            dry += state.mLeft[frame] == left && state.mRight[frame] == right;
+            boosted += std::abs(state.mLeft[frame]) > 1.25f * std::abs(left) &&
+                       std::abs(state.mRight[frame]) > 1.25f * std::abs(right);
+        }
+        state.mDryFrames.fetch_add(dry, std::memory_order_relaxed);
+        state.mBoostedFrames.fetch_add(boosted, std::memory_order_relaxed);
+    }
     for (uint32_t frame = 0; frame < frames; ++frame) {
         leftOut.mSamples[frame * leftOut.mStride] = state.mLeft[frame];
         rightOut.mSamples[frame * rightOut.mStride] = state.mRight[frame];

@@ -93,8 +93,9 @@ class EarTunerCoordinator:
             self._stopped = not (started or retry_on_failure)
             return started
 
-    async def _start(self) -> bool:
-        settings = await self.get_ear_tuner()
+    async def _start(self, settings: EarTunerSettings | None = None) -> bool:
+        if settings is None:
+            settings = await self.get_ear_tuner()
         self._reapply_pending = True
         if await self._audio_routing.execute("start") and await self._apply_to_backend(
             settings

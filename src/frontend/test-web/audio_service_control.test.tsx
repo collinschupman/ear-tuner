@@ -37,6 +37,63 @@ it('stops and restarts audio while keeping the desktop page open', async () => {
   expect(screen.getByText('Audio settings')).toBeTruthy()
 })
 
+it('keeps Mac tuning visible without a second power switch after capture fails', async () => {
+  const fetchMock = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ running: false, onDemand: true, startFailed: true }),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(
+    <AudioServiceControl>
+      {(power) => (
+        <>
+          <div>Audio settings</div>
+          {power?.error && <div role="alert">{power.error}</div>}
+        </>
+      )}
+    </AudioServiceControl>,
+  )
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    'System Settings',
+  )
+  expect(screen.getByText('Audio settings')).toBeTruthy()
+  expect(screen.queryByText('Audio service')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+it('explains a lost stereo output without blocking Mac power or promising a restart while off', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        running: false,
+        onDemand: true,
+        stereoUnavailable: true,
+      }),
+    })),
+  )
+  render(
+    <AudioServiceControl>
+      {(power) =>
+        power && (
+          <>
+            <button disabled={power.busy}>{power.description(true)}</button>
+            <span>{power.description(false)}</span>
+            {!power.paused && <span>Play sample</span>}
+          </>
+        )
+      }
+    </AudioServiceControl>,
+  )
+  const power = await screen.findByRole('button', {
+    name: /resume when stereo returns/i,
+  })
+  expect(power.hasAttribute('disabled')).toBe(false)
+  expect(screen.getByText(/then enable again/)).toBeTruthy()
+  expect(screen.queryByText('Play sample')).toBeNull()
+})
+
 it('reports failed stop requests without claiming audio stopped', async () => {
   vi.stubGlobal(
     'fetch',

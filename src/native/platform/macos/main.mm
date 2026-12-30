@@ -4,12 +4,15 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <CoreAudio/CATapDescription.h>
 #import <Foundation/Foundation.h>
+#include <dispatch/dispatch.h>
 
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -17,9 +20,25 @@
 
 namespace {
 
-volatile std::sig_atomic_t gStop = 0;
+std::atomic<bool> gStop{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
 
-void RequestStop(int) { gStop = 1; }
+constexpr int kStereoUnavailable = 2;
+struct StereoUnavailable : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+void RequestStop(int) { gStop.store(true, std::memory_order_relaxed); }
+
+void WatchHost()
+{
+    // Only the host owns the write end. EOF also covers a force-quit during
+    // first-use permission, when SIGTERM still has its default disposition.
+    dispatch_read(STDIN_FILENO, 1, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0),
+                  ^(dispatch_data_t, int) {
+                    std::raise(SIGTERM);
+                  });
+}
 
 void Check(OSStatus status, const char *operation)
 {
@@ -111,7 +130,7 @@ UInt32 StereoOutputStreamIndex(AudioDeviceID output)
             return static_cast<UInt32>(index);
         }
     }
-    throw std::runtime_error("The current default output has no stereo audio stream.");
+    throw StereoUnavailable("The current default output has no stereo audio stream.");
 }
 
 AudioObjectID CurrentProcessObject()
@@ -153,10 +172,10 @@ void PrintDevices()
     std::cout << "\n";
 }
 
-void ValidateOutput(AudioDeviceID output)
+UInt32 ValidateOutput(AudioDeviceID output)
 {
     if (Channels(output, kAudioObjectPropertyScopeOutput) < 2) {
-        throw std::runtime_error("The current default output must provide stereo audio.");
+        throw StereoUnavailable("The current default output must provide stereo audio.");
     }
     const auto transport = Property<UInt32>(output, kAudioDevicePropertyTransportType);
     if (transport == kAudioDeviceTransportTypeVirtual ||
@@ -171,6 +190,7 @@ void ValidateOutput(AudioDeviceID output)
     if (rate < 8000 || rate > 192000) {
         throw std::runtime_error("The current default output has an unsupported sample rate.");
     }
+    return StereoOutputStreamIndex(output);
 }
 
 struct Runtime {
@@ -250,9 +270,8 @@ void ConfigureStreams(Runtime &runtime, AudioObjectPropertyScope scope, UInt32 f
 void StartAudio(Runtime &runtime, NSString *outputUid)
 {
     const auto output = ResolveDevice(outputUid);
-    ValidateOutput(output);
+    const auto streamIndex = ValidateOutput(output);
     runtime.mAudio->mSampleRate = Property<Float64>(output, kAudioDevicePropertyNominalSampleRate);
-    const auto streamIndex = StereoOutputStreamIndex(output);
     if (@available(macOS 14.2, *)) {
         auto *tapDescription =
             [[CATapDescription alloc] initExcludingProcesses:@[ @(CurrentProcessObject()) ]
@@ -265,6 +284,7 @@ void StartAudio(Runtime &runtime, NSString *outputUid)
         tapDescription.muteBehavior = CATapMuted;
         Check(AudioHardwareCreateProcessTap(tapDescription, &runtime.mTap),
               "Create output process tap");
+        std::cerr << "Core Audio: tap created, configuring private aggregate\n";
     } else {
         throw std::runtime_error("System audio capture requires macOS 14.2 or later.");
     }
@@ -296,6 +316,7 @@ void StartAudio(Runtime &runtime, NSString *outputUid)
           "Create audio callback");
     ConfigureStreams(runtime, kAudioObjectPropertyScopeInput, 0, 2);
     ConfigureStreams(runtime, kAudioObjectPropertyScopeOutput, 0, 2);
+    std::cerr << "Core Audio: starting device (check system audio recording permission)\n";
     Check(AudioDeviceStart(runtime.mAggregate, runtime.mProc),
           "Start audio (approve system-audio capture if prompted)");
     runtime.mStarted = true;
@@ -303,29 +324,48 @@ void StartAudio(Runtime &runtime, NSString *outputUid)
 
 int Run(int argc, char **argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "--check-host") {
+        std::signal(SIGTERM, RequestStop);
+        WatchHost();
+        std::cout << "Watching desktop host" << std::endl;
+        while (!gStop) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        std::cout << "Desktop host exited" << std::endl;
+        return 0;
+    }
     std::string session;
+    bool watchHost = false;
     for (int index = 1; index < argc; ++index) {
         const std::string argument = argv[index];
         if (argument == "--list-devices" && argc == 2) {
             PrintDevices();
             return 0;
         }
-        if (argument == "--session" && index + 1 < argc) {
+        if (argument == "--watch-host") {
+            watchHost = true;
+        } else if (argument == "--session" && index + 1 < argc) {
             NSString *value = [NSString stringWithUTF8String:argv[++index]];
             if (!value || !value.length) {
                 throw std::runtime_error("Session must not be empty.");
             }
             session = value.UTF8String;
         } else {
-            throw std::runtime_error("Usage: ear_tuner_macos --list-devices | "
-                                     "--session ID");
+            throw std::runtime_error("Usage: ear_tuner_macos --list-devices | --check-host | "
+                                     "--session ID [--watch-host]");
         }
     }
     if (session.empty()) {
         throw std::runtime_error("A --session ID is required.");
     }
+    if (watchHost) {
+        WatchHost();
+    }
     NSString *outputUid = DefaultOutputUid();
     Runtime runtime;
+    const auto *probe = std::getenv("EAR_TUNER_MACOS_PROBE");
+    runtime.mAudio->mProbeEnabled = probe && std::string_view(probe) == "1";
+    std::cerr << "Core Audio: configuring output capture\n";
     StartAudio(runtime, outputUid);
     std::signal(SIGINT, RequestStop);
     std::signal(SIGTERM, RequestStop);
@@ -333,7 +373,7 @@ int Run(int argc, char **argv)
     PosixHttpServerState http;
     http.mDiagnostics = [&] {
         @autoreleasepool {
-            NSDictionary *diagnostics = @{
+            NSMutableDictionary *diagnostics = [@{
                 @"platform" : @"coreaudio",
                 @"session" : [NSString stringWithUTF8String:session.c_str()],
                 @"pid" : @(getpid()),
@@ -342,7 +382,12 @@ int Run(int argc, char **argv)
                 @"callbacks" : @(audio.mCallbacks.load(std::memory_order_relaxed)),
                 @"audio_ready" : @(audio.mCallbacks.load(std::memory_order_relaxed) > 0 &&
                                    !audio.mBufferError.load(std::memory_order_relaxed))
-            };
+            } mutableCopy];
+            if (audio.mProbeEnabled) {
+                diagnostics[@"dry_frames"] = @(audio.mDryFrames.load(std::memory_order_relaxed));
+                diagnostics[@"boosted_frames"] =
+                    @(audio.mBoostedFrames.load(std::memory_order_relaxed));
+            }
             NSData *json = [NSJSONSerialization dataWithJSONObject:diagnostics options:0 error:nil];
             return std::string(static_cast<const char *>(json.bytes), json.length);
         }
@@ -384,6 +429,9 @@ int Run(int argc, char **argv)
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
         }
+    } catch (const StereoUnavailable &error) {
+        std::cerr << error.what() << "\n";
+        result = kStereoUnavailable;
     } catch (const std::exception &error) {
         std::cerr << error.what() << "\n";
         result = 1;
@@ -400,6 +448,9 @@ int main(int argc, char **argv)
     @autoreleasepool {
         try {
             return Run(argc, argv);
+        } catch (const StereoUnavailable &error) {
+            std::cerr << "Ear Tuner: " << error.what() << "\n";
+            return kStereoUnavailable;
         } catch (const std::exception &error) {
             std::cerr << "Ear Tuner: " << error.what() << "\n";
             return 1;

@@ -19,6 +19,7 @@ else:
 
 class OfflinePreview:
     requested = False
+    on_demand = sys.platform == "darwin"
 
     async def restore(self) -> None:
         pass
@@ -37,7 +38,7 @@ class OfflinePreview:
         return {"backend_running": False, "output_ready": False}
 
     async def audio_state(self) -> str:
-        return "bypassed"
+        return "stopped" if self.on_demand else "bypassed"
 
 
 def smoke() -> int:
@@ -49,11 +50,14 @@ def smoke() -> int:
     )
     preview = OfflinePreview()
     with tempfile.TemporaryDirectory() as directory:
-        options = DesktopOptions(Path(directory))
+        options = DesktopOptions(
+            Path(directory), background_by_default=preview.on_demand
+        )
         if getattr(sys, "frozen", False) and options.executable is None:
             raise RuntimeError("Could not identify the packaged login entry point")
         options.executable = None
-        options.set_background(True)
+        if not preview.on_demand:
+            options.set_background(True)
         run_desktop_server(
             str(root),
             lambda: preview,
