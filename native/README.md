@@ -11,10 +11,11 @@ live in `src/native/`, reusable DSP lives in `src/dsp/`, and
 `native/CMakeLists.txt` remains the build entrypoint.
 
 Independent zero-lookahead peak limiters cap fully focused output at `-1 dBFS`,
-after output gain, with immediate attenuation and a 100 ms release. An ear set
-to None skips limiting; globally disabled processing and None for both ears fade
-to the dry signal over about 20 ms. Dry audio still follows the native API's
-output-gain control.
+after output gain, with immediate attenuation and a 100 ms release. Each ear
+fades independently to or from None over about 20 ms, even if the other ear
+remains active. Global bypass uses the same fades. The dry signal skips limiting
+but still follows the native API's output-gain control. Non-finite input samples
+are replaced with silence on the affected channel before filtering or mixing.
 
 The Linux backend is a paired PipeWire `pw_stream` smart filter with planar
 left/right audio. PipeWire invokes its DSP callbacks in the graph's real-time
@@ -130,6 +131,36 @@ Targets:
 The portable core and tests can be built on non-Linux hosts. The PipeWire
 runtime is enabled only on Linux when PipeWire development files are available;
 the macOS and Windows runtimes are enabled on their respective platforms.
+
+### SIMD compression
+
+`EAR_TUNER_ENABLE_SIMD` defaults to `ON`. On supported ARM64 and x86-64 CPUs,
+independent compressor bands are processed in parallel; other CPUs use the
+scalar path. Set `-DEAR_TUNER_ENABLE_SIMD=OFF` when configuring to build without
+SIMD. Existing CMake build directories retain their cached option until it is
+changed explicitly or the build directory is recreated. The output retains
+independent ears and zero lookahead. This option does not change saved profiles
+or the prebuilt Decky executable.
+
+To check parity and benchmark the two paths without opening an audio device:
+
+```bash
+build=native/build-current/simd
+cmake -S native -B "$build" -DCMAKE_BUILD_TYPE=Release \
+  -DEAR_TUNER_ENABLE_SIMD=ON -DEAR_TUNER_BUILD_BENCHMARKS=ON
+cmake --build "$build" --parallel 2 --target test_core bench_dsp
+"$build/test_core" '[simd]' --success
+for trial in 1 2 3 4 5; do
+  "$build/bench_dsp" '[simd]' --benchmark-samples 150 --benchmark-warmup-time 150 \
+    -r xml -o "$build/simd-$trial.xml"
+done
+python3 src/native/benchmarks/report_simd.py "$build"/simd-*.xml
+```
+
+For Visual Studio use `-A x64`, `--config Release`, and executables under
+`Release/`. CI checks SIMD parity on Linux, Windows and macOS and repeats the
+real-time sanitizer checks with SIMD enabled. Measure on the target hardware;
+these DSP timings do not establish end-to-end latency or battery-life gains.
 
 ## Linux service and diagnostics
 

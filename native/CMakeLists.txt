@@ -69,6 +69,33 @@ target_include_directories(
 )
 target_link_libraries(ear_tuner_core PUBLIC ear_tuner_dsp ear_tuner_realtime)
 
+option(EAR_TUNER_ENABLE_SIMD "Enable NEON or AVX2 band compression" ON)
+if(EAR_TUNER_ENABLE_SIMD)
+  set(SIMD_SOURCE
+      ${EAR_TUNER_SOURCE_DIR}/native/core/ear_tuner/simd_audio_block.cpp
+  )
+  target_sources(ear_tuner_core PRIVATE ${SIMD_SOURCE})
+  target_compile_definitions(ear_tuner_core PUBLIC EAR_TUNER_ENABLE_SIMD=1)
+  # Only the dispatched translation unit may require AVX2.
+  if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    if("x86_64" IN_LIST CMAKE_OSX_ARCHITECTURES)
+      set_source_files_properties(
+        ${SIMD_SOURCE} PROPERTIES COMPILE_OPTIONS "-Xarch_x86_64;-mavx2"
+      )
+    endif()
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    if(MSVC)
+      set_source_files_properties(
+        ${SIMD_SOURCE} PROPERTIES COMPILE_OPTIONS /arch:AVX2
+      )
+    else()
+      set_source_files_properties(
+        ${SIMD_SOURCE} PROPERTIES COMPILE_OPTIONS -mavx2
+      )
+    endif()
+  endif()
+endif()
+
 add_executable(test_core ${EAR_TUNER_SOURCE_DIR}/native/tests/test_core.cpp)
 target_compile_features(test_core PRIVATE cxx_std_17)
 target_link_libraries(test_core PRIVATE ear_tuner_core Catch2::Catch2WithMain)

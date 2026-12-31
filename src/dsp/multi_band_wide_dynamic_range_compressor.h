@@ -87,6 +87,8 @@ class MultiBandWideDynamicRangeCompressor {
     }
 
    private:
+    friend class SimdFourBandCompressor;
+
     BandSplitter mSplitter;
     std::array<BandCompressor, BandCount> mCompressors;
 };

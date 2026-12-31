@@ -36,8 +36,8 @@ while IFS= read -r file_path; do
 done < <(find src/native src/dsp -type f \( -name '*.h' -o -name '*.cpp' -o -name '*.mm' \))
 
 "${PRETTIER}" --check .
-"${RUFF}" check main.py src/ear_tuner src/tests
-"${RUFF}" format --check main.py src/ear_tuner src/tests
+"${RUFF}" check main.py src/ear_tuner src/tests src/native/benchmarks
+"${RUFF}" format --check main.py src/ear_tuner src/tests src/native/benchmarks
 "${CLANG_FORMAT}" --dry-run --Werror "${CPP_FILES[@]}"
 "${CMAKE_FORMAT}" --check native/CMakeLists.txt native/cmake/check_rtsan_guard.cmake \
     native/cmake/windows.cmake

@@ -12,6 +12,7 @@
 #include "ear_tuner/focus_types.h"
 #include "http/http_parse.h"
 
+#include <algorithm>
 #include <limits>
 
 using Catch::Approx;
@@ -559,6 +560,76 @@ TEST_CASE("ProcessAudioBlock bypass preserves the original stereo signal")
     REQUIRE(outputRight == inputRight);
 }
 
+TEST_CASE("Invalid samples act like silence without muting subsequent audio")
+{
+    EarTunerControlState control;
+    EarTunerProcessor processor;
+    EarTunerProcessor reference;
+    std::array<float, 2048> left, right, expectedLeft, expectedRight;
+    for (bool enabled : {false, true, true, false}) {
+        CAPTURE(enabled);
+        control.mFocusEnabled.store(enabled);
+        left.fill(0.04f);
+        right.fill(-0.06f);
+        left[16] = std::numeric_limits<float>::quiet_NaN();
+        right[1500] = std::numeric_limits<float>::infinity();
+        expectedLeft = left;
+        expectedRight = right;
+        expectedLeft[16] = 0.0f;
+        expectedRight[1500] = 0.0f;
+        ProcessAudioBlock(control, processor, left.data(), right.data(), left.data(), right.data(),
+                          left.size(), kTestSampleRate);
+        ProcessAudioBlock(control, reference, expectedLeft.data(), expectedRight.data(),
+                          expectedLeft.data(), expectedRight.data(), left.size(), kTestSampleRate);
+        CHECK(std::equal(left.begin(), left.end(), expectedLeft.begin()));
+        CHECK(std::equal(right.begin(), right.end(), expectedRight.begin()));
+    }
+}
+
+TEST_CASE("One ear can fade to None and reverse mid-fade without disturbing the other")
+{
+    for (bool leftOff : {false, true}) {
+        CAPTURE(leftOff);
+        EarTunerProcessor processor;
+        const auto active = FocusMode::QuietSounds;
+        const auto configure = [&](bool both) {
+            processor.Configure(both || !leftOff ? active : FocusMode::Off, 2,
+                                both || leftOff ? active : FocusMode::Off, 2, kTestSampleRate);
+        };
+        configure(true);
+        const auto dry = StereoFrame::FromChannels(0.05f, -0.05f);
+        for (int i = 0; i < 4800; ++i) {
+            auto frame = dry;
+            processor.Process(frame);
+        }
+        auto uninterrupted = processor;
+        const auto advance = [&](int frames) {
+            StereoFrame actual, wet;
+            for (int i = 0; i < frames; ++i) {
+                actual = wet = dry;
+                processor.Process(actual);
+                uninterrupted.Process(wet);
+            }
+            REQUIRE((leftOff ? actual.Right() : actual.Left()) ==
+                    (leftOff ? wet.Right() : wet.Left()));
+            const auto ear = [leftOff](StereoFrame frame) {
+                return leftOff ? frame.Left() : frame.Right();
+            };
+            return (ear(actual) - ear(dry)) / (ear(wet) - ear(dry));
+        };
+        configure(false);
+        REQUIRE(advance(1) > 0.99f);
+        REQUIRE(advance(479) == Approx(0.5f).margin(0.001f));
+        configure(true);
+        REQUIRE(advance(1) == Approx(0.5f).margin(0.002f));
+        REQUIRE(advance(480) == Approx(1.0f));
+        configure(false);
+        REQUIRE(advance(1000) == 0.0f);
+        configure(true);
+        REQUIRE(advance(1) < 0.01f);
+    }
+}
+
 TEST_CASE("ProcessAudioBlock fades active modes to None at every supported test rate")
 {
     for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
@@ -644,3 +715,77 @@ TEST_CASE("ProcessAudioBlock limits focused output after applying output gain")
         }
     }
 }
+
+#if defined(EAR_TUNER_ENABLE_SIMD)
+TEST_CASE("SIMD tracks scalar processing through profile and block changes", "[simd]")
+{
+    EarTunerProcessor native;
+    if (!native.UsesSimd()) {
+        SKIP("The CPU does not support the compiled SIMD kernel");
+    }
+    EarTunerProcessor scalar(EarTunerProcessor::BlockMode::Scalar);
+    EarTunerControlState control;
+    control.mFocusEnabled.store(true);
+    control.mLeftFocusLevel.store(3);
+    control.mRightFocusLevel.store(3);
+    control.mVoiceGainsDb[0].store(-3.0f);
+    control.mVoiceGainsDb[2].store(12.0f);
+    control.mOutputGain.store(1.25f);
+
+    std::array<float, 1024> left, right, expectedLeft, expectedRight;
+    uint32_t frames = 0;
+    float peak = 0.0f;
+    double squaredError = 0.0;
+    const auto compare = [&](float actual, float expected) {
+        const float error = actual - expected;
+        peak = std::max(peak, std::abs(error));
+        squaredError += static_cast<double>(error) * error;
+    };
+    for (float rate : {44100.0f, 48000.0f, 96000.0f}) {
+        const auto play = [&](FocusMode l, FocusMode r) {
+            control.mLeftFocusMode.store(static_cast<uint8_t>(l));
+            control.mRightFocusMode.store(static_cast<uint8_t>(r));
+            for (uint32_t count : {0u, 1u, 63u, 257u, 1024u, 1024u, 1024u}) {
+                for (uint32_t i = 0; i < count; ++i) {
+                    const auto t = frames + i;
+                    left[i] = (t % 2309 < 300 ? 1.4f : 0.015f) * std::sin(t * 0.23f);
+                    right[i] = (t % 1171 < 140 ? 0.95f : 0.03f) * std::cos(t * 0.71f);
+                }
+                if (count == 257) {
+                    left[0] = std::numeric_limits<float>::quiet_NaN();
+                    right[100] = std::numeric_limits<float>::infinity();
+                }
+                const float *inLeft = count == 63 ? nullptr : left.data();
+                const float *inRight = count == 1 ? nullptr : right.data();
+                ProcessAudioBlock(control, scalar, inLeft, inRight, expectedLeft.data(),
+                                  expectedRight.data(), count, rate);
+                ProcessAudioBlock(control, native, inLeft, inRight, left.data(), right.data(),
+                                  count, rate);
+                for (uint32_t i = 0; i < count; ++i) {
+                    compare(left[i], expectedLeft[i]);
+                    compare(right[i], expectedRight[i]);
+                }
+                frames += count;
+            }
+            auto actual = StereoFrame::FromChannels(0.07f, -0.6f);
+            auto expected = actual;
+            native.Process(actual);
+            scalar.Process(expected);
+            compare(actual.Left(), expected.Left());
+            compare(actual.Right(), expected.Right());
+            ++frames;
+        };
+        play(FocusMode::Voices, FocusMode::HighPitch);
+        play(FocusMode::QuietSounds, FocusMode::QuietSounds);
+        play(FocusMode::Off, FocusMode::Low);
+        control.mFocusBypassed.store(true);
+        play(FocusMode::Voices, FocusMode::Voices);
+        control.mFocusBypassed.store(false);
+        play(FocusMode::Voices, FocusMode::Off);
+    }
+    const double rms = std::sqrt(squaredError / (2 * frames));
+    CAPTURE(frames, peak, rms);
+    REQUIRE(peak <= 1e-6f);
+    REQUIRE(rms <= 1e-7);
+}
+#endif
