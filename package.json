@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20.20.2 <21 || >=22.13.0 <23 || >=24.0.0 <25"
+    "node": ">=22.22.2 <23 || >=24.15.0 <25"
   },
   "packageManager": "pnpm@9.15.9",
   "pnpm": {
@@ -33,6 +33,14 @@
   "scripts": {
     "build:macos": "cmake -S native -B native/build-current -DCMAKE_BUILD_TYPE=Release && cmake --build native/build-current --target ear_tuner_macos && pnpm run typecheck && pnpm run build:web",
     "start:macos": "cd src && PYTHONPATH=. python3 -m ear_tuner.macos_desktop",
+    "build:macos:window": "pnpm run build:macos && cmake -S experiments/eacp -B tmp/gui -DEACP_SOURCE=\"$PWD/tmp/eacp\" -DEACP_BUILD_GRAPHICS=ON -DCMAKE_BUILD_TYPE=Release && cmake --build tmp/gui --target desktop --parallel 4",
+    "start:macos:window": "bash 'experiments/eacp/Ear Tuner.command'",
+    "test:macos": "pnpm run build:macos:window && cmake --build native/build-current --target test_coreaudio --parallel 4 && native/build-current/test_coreaudio '[coreaudio]' && PYTHONPATH=src python3 -m unittest tests.test_macos_service && PYTHONPATH=src python3 -m tests.macos_smoke",
+    "test:macos:live": "PYTHONPATH=src python3 -m tests.macos_smoke --live",
+    "build:windows:window": "cmake -S native -B native/build-current -A x64 && cmake --build native/build-current --target ear_tuner_windows --config Release --parallel 4 && pnpm run typecheck && pnpm run build:web && cmake -S experiments/eacp -B tmp/gui -A x64 -DEACP_BUILD_GRAPHICS=ON && cmake --build tmp/gui --target desktop --config Release --parallel 4",
+    "start:windows:window": "cd src && python -m ear_tuner.windows_desktop --native-window",
+    "build:linux:window": "cmake -S native -B native/build-current -DCMAKE_BUILD_TYPE=Release && cmake --build native/build-current --target decky_ear_tuner_backend --parallel 4 && pnpm run typecheck && pnpm run build:web && cmake -S experiments/eacp -B tmp/gui -DEACP_SOURCE=\"$PWD/tmp/eacp\" -DEACP_BUILD_GRAPHICS=ON -DEACP_LINUX_WEBVIEW_BACKEND=gtk -DCMAKE_BUILD_TYPE=Release && cmake --build tmp/gui --target desktop --parallel 4",
+    "start:linux:window": "cd src && python3 -m ear_tuner.linux_desktop",
     "dev": "concurrently --kill-others --names api,ui \"pnpm dev:api\" \"pnpm dev:ui\"",
     "dev:api": "python -c \"import main; main.run_desktop_server(port=8000)\"",
     "dev:ui": "node scripts/dev_ui.mjs",
@@ -62,15 +70,15 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@typescript/native": "npm:typescript@^7.1.2",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "@vitest/coverage-v8": "^4.1.12",
     "concurrently": "^10.1.0",
-    "jsdom": "^29.1.1",
+    "jsdom": "^31.3.0",
     "prettier": "3.10.3",
-    "rollup": "4.63.6",
+    "rollup": "5.2.1",
     "rollup-plugin-import-assets": "1.1.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^4.1.12"
   }
 }

@@ -14,6 +14,9 @@ from ear_tuner.settings import EarTunerSettings
 
 DIAGNOSTICS_URL = "http://127.0.0.1:19285/api/v1/diagnostics"
 CONTROL_URL = "http://127.0.0.1:19285/api/v1/control"
+STEREO_UNAVAILABLE = 2
+FIRST_START_TIMEOUT = 45
+RECONNECT_TIMEOUT = 10
 
 
 class MacOSAudioService:
@@ -32,6 +35,12 @@ class MacOSAudioService:
         self._session = ""
         self._output_uid: str | None = None
         self._lifecycle_lock = asyncio.Lock()
+        self._started_once = False
+        self._closing = False
+        self.stereo_unavailable = False
+
+    def begin_shutdown(self) -> None:
+        self._closing = True
 
     def _read_diagnostics(self) -> dict[str, object]:
         with urllib.request.urlopen(DIAGNOSTICS_URL, timeout=1) as response:
@@ -76,6 +85,8 @@ class MacOSAudioService:
             return await self._stop()
         if command != "start":
             raise ValueError(f"Unknown macOS lifecycle command: {command}")
+        if self._closing:
+            return False
         if await self.output_ready():
             return True
         if not await self._stop():
@@ -89,7 +100,8 @@ class MacOSAudioService:
                         str(self.executable),
                         "--session",
                         self._session,
-                        stdin=subprocess.DEVNULL,
+                        "--watch-host",
+                        stdin=subprocess.PIPE,
                         stdout=log,
                         stderr=log,
                     )
@@ -100,16 +112,30 @@ class MacOSAudioService:
                 except asyncio.CancelledError:
                     self._process = await launch
                     raise
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
+            timeout = RECONNECT_TIMEOUT if self._started_once else FIRST_START_TIMEOUT
+            deadline = time.monotonic() + timeout
+            while not self._closing and time.monotonic() < deadline:
                 if await self.output_ready():
+                    if self._closing:
+                        break
+                    self._started_once = True
+                    self.stereo_unavailable = False
                     return True
                 if process.returncode is not None:
                     break
                 await asyncio.sleep(0.1)
-            self.logger.error(
-                "Core Audio backend failed to become ready. See %s", self.log_path
-            )
+            if process.returncode == STEREO_UNAVAILABLE:
+                if not self.stereo_unavailable:
+                    self.logger.info("Waiting for a stereo Mac output")
+                self.stereo_unavailable = True
+            elif not self._closing:
+                self.stereo_unavailable = False
+                self.logger.error(
+                    "Core Audio backend failed to become ready (exit=%s, timeout=%ss). See %s",
+                    process.returncode,
+                    timeout,
+                    self.log_path,
+                )
         except OSError as error:
             self.logger.error("Could not start Core Audio backend: %s", error)
         except asyncio.CancelledError:

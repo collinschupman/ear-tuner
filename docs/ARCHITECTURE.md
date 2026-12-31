@@ -90,28 +90,97 @@ APIs.
    stop the backend, which removes its filter nodes without changing the
    selected physical output.
 
-Settings application, recovery, and explicit lifecycle operations are serialized
-on the coordinator's event loop. Stop and uninstall prevent later health polls
-from restarting the service. Failed control updates leave persisted settings
-unchanged; the UI restores the last acknowledged settings and displays an
-explicit failure message. Frontend writes are ordered so a delayed response
-cannot overwrite a newer change. The desktop preview dispatches all plugin calls
-to one shared event loop, including calls from separate HTTP threads.
+## Shared settings
+
+The [settings controller](../src/frontend/decky/settings.ts) outlives the
+controls panel. Opening the controls, returning from the Guide, reopening Quick
+Access, and refocusing the window read settings without applying them. A late
+read cannot replace an edit made while it was pending. Local storage is a
+fallback when the coordinator cannot be reached, not a source of automatic
+writes.
+
+Only user edits schedule writes. Enable, Disable, and focus mode changes skip
+the 150 ms delay used to group strength and separate-ear changes. Leaving the
+panel flushes pending edits. One write runs at a time; edits made during it
+remain visible across panel remounts.
+
+Both Decky RPC and desktop `POST /api/ear-tuner` send the proposed profile with
+an `expected` field containing the previous six settings. The coordinator
+compares that snapshot with the saved profile under the same lock used for
+applying and persisting changes. It rejects a mismatch before touching audio or
+storage. The snapshot is never stored or sent to the native engine. Older
+callers that omit `expected` retain their unconditional write behavior.
+
+After an unconfirmed write the UI reads back the profile. An exact match with
+the proposed profile confirms the write, so queued edits such as Disable still
+run. If another controller saved a different profile, the UI displays that
+profile and an alert instead of replaying stale edits. Otherwise it rolls back
+rejected changes without undoing newer edits. The coordinator serializes updates
+with recovery, stop, and uninstall; the desktop server dispatches calls from all
+HTTP threads to one event loop. Stop and uninstall prevent later health polls
+from restarting the service.
 
 ## Desktop runtime flows
 
-The experimental desktop hosts serve the browser UI through a Python service and
-apply settings to their native runtime over a loopback control API. They do not
-use the Decky entrypoint or Linux service script.
+The experimental desktop hosts serve the browser UI through a Python service.
+They own their native audio processes and do not use the Decky entrypoint. Linux
+reuses only the service script's output probes, with a timeout.
 
+Audio startup applies the profile without changing it if startup fails. After a
+backend restart, a failed settings apply is retried on the next health check
+without restarting a healthy backend. A confirmed edit, including Disable,
+supersedes the retry. The [desktop monitor](../src/ear_tuner/desktop_audio.py)
+checks every two seconds. A gap of five seconds or more across that sleep
+triggers revalidation and a fresh settings apply without replacing a healthy
+route. Losing and regaining a known output also triggers recovery, even when the
+ID is unchanged. A login launch can wait visibly for unavailable devices; manual
+startup still reports a failure. The native Mac window always starts with
+capture off. Power is session-only: the host saves tuning while off, starts Core
+Audio only on a confirmed off-to-on request, and releases the tap on disable.
+The monitor cannot restart capture while off. If a combined tuning and power
+change cannot be saved, the host stops any capture it just started, but never
+undoes a successful Disable. A replacement window refreshes its profile when the
+settled audio status disagrees with the displayed power state.
+
+In native window mode, a successful settings read marks the window ready. A
+nonzero exit after that point allows one replacement window on the same server
+and audio session. Each window has 30 seconds to load settings. Close quits
+unless background operation is enabled and the user has a way back to the
+window. Quit, startup failure, timeout, or a second failure shuts down the host.
+Offline smoke tests never retry. Closing a browser tab does not stop a
+standalone browser server.
+
+The native [menu](../experiments/eacp/desktop.cpp) sends bounded, asynchronous
+requests to the host. Only the current window receives the per-launch menu
+token. The web page cannot register login items; the Linux page can request a
+native menu, not select a command. Menu power changes use the same guarded
+profile updates as the UI. A status or tray failure reopens hidden controls. On
+Mac, background mode uses the accessory activation policy while the status item
+is available. Losing the item or disabling background mode restores the Dock
+icon.
+
+[Desktop options](../src/ear_tuner/desktop_options.py) are separate from the
+six-field profile. Close-to-background defaults on for the native Mac window and
+off elsewhere. Launch at login is independently opt-in. Login registers the
+packaged host with `--login`, never the WebView child: a per-user,
+run-once-at-load LaunchAgent on macOS, a current-user Run entry on Windows, or
+XDG autostart using the original AppImage on Linux. These are not
+restart-on-exit services.
+
+- **Linux:** the desktop host owns a PipeWire filter with a private control
+  socket. The filter exits when the host's lifetime pipe closes. Decky starts
+  the same backend without `--watch-host` and manages its own lifetime. See the
+  [EACP guide](../experiments/eacp/README.md#linux-desktop-with-pipewire).
 - **macOS:** a private Core Audio process tap captures audio sent to the default
   output. The native runtime processes it and plays it through that same output.
   The desktop service restarts the backend when the default output changes. See
   [MACOS.md](MACOS.md) for routing and validation.
 - **Windows:** applications play to VB-CABLE; the WASAPI bridge captures its
   output, processes it, and renders to the selected physical output. The user
-  selects and restores the Windows playback route. See [WINDOWS.md](WINDOWS.md)
-  for routing and validation.
+  selects and restores the Windows playback route. An output switch checks the
+  previous selection under the lifecycle lock and commits the new pair only
+  after successful audio startup and settings apply. Failure restores the last
+  confirmed target. See [WINDOWS.md](WINDOWS.md) for routing and validation.
 
 ## Build targets
 

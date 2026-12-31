@@ -21,7 +21,7 @@ import {
   DeckyPluginContent,
   stopAuditionSample,
 } from './app'
-import type { EarTunerSettings } from './app'
+import type { EarTunerSettings, EarTunerUpdate } from './settings'
 import styles from './styles.css'
 
 const deckyUi = {
@@ -91,7 +91,7 @@ function DeckyApp() {
 export default definePlugin(() => {
   configureDeckyPersistence({
     get: callable<[], EarTunerSettings>('get_ear_tuner'),
-    set: callable<[EarTunerSettings], boolean>('set_ear_tuner'),
+    set: callable<[EarTunerUpdate], boolean>('set_ear_tuner'),
   })
   return {
     name: 'Ear Tuner',

@@ -46,6 +46,48 @@ TEST_CASE("Core Audio sends stereo DSP output to the selected endpoint", "[corea
     CHECK(output == input);
 }
 
+TEST_CASE("Mac live probe distinguishes silent, dry and boosted stereo", "[coreaudio]")
+{
+    auto state = std::make_unique<CoreAudioState>();
+    std::array<float, 512> input{};
+    std::array<float, 512> output{};
+    Buffers<1> source, destination;
+    source.mBuffers[0] = {2, sizeof(input), input.data()};
+    destination.mBuffers[0] = {2, sizeof(output), output.data()};
+    auto process = [&] {
+        ProcessCoreAudio(0, nullptr, source.List(), nullptr, destination.List(), nullptr,
+                         state.get());
+    };
+    state->mProbeEnabled = true;
+    process();
+    CHECK(state->mDryFrames.load() == 0);
+    CHECK(state->mBoostedFrames.load() == 0);
+    for (size_t frame = 0; frame < input.size() / 2; ++frame) {
+        const auto tone = 0.01f * std::sin(2.0f * 3.14159265f * 440.0f * frame / 48000.0f);
+        input[2 * frame] = input[2 * frame + 1] = tone;
+    }
+    state->mControl.mFocusEnabled.store(true);
+    state->mControl.mLeftFocusMode.store(static_cast<uint8_t>(FocusMode::Off));
+    state->mControl.mRightFocusMode.store(static_cast<uint8_t>(FocusMode::Off));
+    process();
+    constexpr auto offset = 2 * EarTunerProcessor::kPlaybackDelay;
+    CHECK(std::all_of(output.begin(), output.begin() + offset, [](float x) { return x == 0; }));
+    CHECK(std::equal(output.begin() + offset, output.end(), input.begin()));
+    process();
+    CHECK(std::equal(output.begin(), output.begin() + offset, input.end() - offset));
+    CHECK(state->mDryFrames.load() > 480 - EarTunerProcessor::kPlaybackDelay);
+    CHECK(state->mBoostedFrames.load() == 0);
+    state->mControl.mLeftFocusMode.store(static_cast<uint8_t>(FocusMode::QuietSounds));
+    state->mControl.mRightFocusMode.store(static_cast<uint8_t>(FocusMode::QuietSounds));
+    state->mControl.mLeftFocusLevel.store(3);
+    state->mControl.mRightFocusLevel.store(3);
+    for (int block = 0; block < 100; ++block) {
+        process();
+    }
+    CHECK_FALSE(state->mBufferError.load());
+    CHECK(state->mBoostedFrames.load() > 12000);
+}
+
 TEST_CASE("Core Audio handles planar input and output buffers", "[coreaudio]")
 {
     auto state = std::make_unique<CoreAudioState>();
