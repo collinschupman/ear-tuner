@@ -189,3 +189,52 @@ TEST_CASE("ProcessAudioBlock benchmarks", "[benchmark][block]")
     BENCHMARK_ADVANCED(BlockName("Block, silence"))
     (Catch::Benchmark::Chronometer meter) { benchmarkBlock(meter, true, kBlockFrames, true); };
 }
+
+#if defined(EAR_TUNER_ENABLE_SIMD)
+TEST_CASE("Scalar and SIMD audio blocks", "[benchmark][simd]")
+{
+    if (!EarTunerProcessor().UsesSimd()) {
+        SKIP("The CPU does not support the compiled SIMD kernel");
+    }
+#if defined(__aarch64__) || defined(_M_ARM64)
+    const std::string kernel = "NEON";
+#else
+    const std::string kernel = "AVX2";
+#endif
+    const auto benchmark = [](Catch::Benchmark::Chronometer meter, uint32_t frames, FocusMode right,
+                              EarTunerProcessor::BlockMode mode) {
+        EarTunerControlState control;
+        control.mFocusEnabled.store(true);
+        control.mLeftFocusMode.store(static_cast<uint8_t>(FocusMode::Voices));
+        control.mRightFocusMode.store(static_cast<uint8_t>(right));
+        control.mLeftFocusLevel.store(3);
+        control.mRightFocusLevel.store(3);
+        EarTunerProcessor processor(mode);
+        std::vector<float> outputLeft(frames), outputRight(frames);
+        const auto process = [&] {
+            ProcessAudioBlock(control, processor, LeftSignal().data(), RightSignal().data(),
+                              outputLeft.data(), outputRight.data(), frames, kSampleRate);
+            return outputLeft.back() + outputRight.back();
+        };
+        for (uint32_t i = 0; i < kSampleRate / 2; i += frames) {
+            process();
+        }
+        meter.measure(process);
+    };
+    for (const uint32_t frames : {64u, kBlockFrames, kMaxBlockFrames}) {
+        for (const FocusMode right : {FocusMode::Off, FocusMode::QuietSounds}) {
+            const std::string workload = right == FocusMode::Off ? " left-only" : " independent";
+            BENCHMARK_ADVANCED(BlockName("Scalar" + workload, frames))
+            (Catch::Benchmark::Chronometer meter)
+            {
+                benchmark(meter, frames, right, EarTunerProcessor::BlockMode::Scalar);
+            };
+            BENCHMARK_ADVANCED(BlockName(kernel + workload, frames))
+            (Catch::Benchmark::Chronometer meter)
+            {
+                benchmark(meter, frames, right, EarTunerProcessor::BlockMode::Default);
+            };
+        }
+    }
+}
+#endif
