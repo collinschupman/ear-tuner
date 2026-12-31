@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { App, DeckyInfoPage, stopAuditionSample } from '../decky/app'
 import { refreshEarTunerSettings } from '../decky/settings'
 import { AudioServiceControl } from './audio_service_control'
+import { SpatialLimiterControl } from './spatial_limiter_control'
 import './preview.css'
 import { DeckyPreviewShell, previewDeckyUi } from './preview_ui'
 
@@ -40,6 +41,9 @@ function BrowserPreview() {
               <App
                 deckyUi={previewDeckyUi}
                 onDemandPower={power}
+                spatialControl={
+                  power && <SpatialLimiterControl disabled={power.busy} />
+                }
                 onOpenInfo={() => setShowInfo(true)}
               />
             )}

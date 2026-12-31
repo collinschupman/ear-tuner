@@ -53,6 +53,13 @@ class DesktopOutputControl(Protocol):
 
 
 @runtime_checkable
+class DesktopSpatialControl(Protocol):
+    async def get_spatial_limiter(self) -> dict[str, bool]: ...
+
+    async def set_spatial_limiter(self, enabled: bool, expected: bool) -> bool: ...
+
+
+@runtime_checkable
 class DesktopStatus(Protocol):
     async def audio_state(self) -> str: ...
 
@@ -175,6 +182,16 @@ def _serve_desktop_server(
 
         def do_GET(self) -> None:
             request_path = urlparse(self.path).path
+            if (
+                request_path == "/api/spatial-limiter"
+                and on_demand
+                and isinstance(plugin, DesktopSpatialControl)
+            ):
+                state = asyncio.run_coroutine_threadsafe(
+                    plugin.get_spatial_limiter(), loop
+                ).result()
+                self.send_json(200, state)
+                return
             if request_path == "/api/windows-output" and isinstance(
                 plugin, DesktopOutputControl
             ):
@@ -248,6 +265,7 @@ def _serve_desktop_server(
             request_path = urlparse(self.path).path
             menu = request_path == "/api/desktop-menu"
             output = request_path == "/api/windows-output"
+            spatial = request_path == "/api/spatial-limiter"
             audio_control = request_path == "/api/audio-service" and isinstance(
                 plugin, DesktopAudioControl
             )
@@ -260,11 +278,19 @@ def _serve_desktop_server(
                 ):
                     self.send_error(403)
                     return
-            elif output or on_demand:
+            elif output or spatial or on_demand:
                 if output and not isinstance(plugin, DesktopOutputControl):
                     self.send_error(404)
                     return
-                if on_demand and request_path != "/api/ear-tuner":
+                if spatial and not (
+                    on_demand and isinstance(plugin, DesktopSpatialControl)
+                ):
+                    self.send_error(404)
+                    return
+                if on_demand and request_path not in (
+                    "/api/ear-tuner",
+                    "/api/spatial-limiter",
+                ):
                     self.send_error(404)
                     return
                 if (
@@ -278,7 +304,7 @@ def _serve_desktop_server(
                 return
             try:
                 if (
-                    audio_control or menu or output or on_demand
+                    audio_control or menu or output or spatial or on_demand
                 ) and self.headers.get_content_type() != "application/json":
                     raise ValueError("desktop commands require application/json")
                 size = int(self.headers.get("Content-Length", "0"))
@@ -299,7 +325,17 @@ def _serve_desktop_server(
                     ).result()
                     self.send_json(200, state)
                     return
-                if output and isinstance(plugin, DesktopOutputControl):
+                if spatial and isinstance(plugin, DesktopSpatialControl):
+                    if set(value) != {"enabled", "expected"} or not all(
+                        isinstance(field, bool) for field in value.values()
+                    ):
+                        raise ValueError(
+                            "Expected current and requested limiter states"
+                        )
+                    operation = plugin.set_spatial_limiter(
+                        value["enabled"], value["expected"]
+                    )
+                elif output and isinstance(plugin, DesktopOutputControl):
                     if set(value) != {"uid", "expected"} or not all(
                         isinstance(field, str) and field for field in value.values()
                     ):

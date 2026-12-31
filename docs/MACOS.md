@@ -45,6 +45,37 @@ equalizer to reopen it. **Quit Ear Tuner** stops processing and removes the
 icon. See the
 [native build instructions](../experiments/eacp/README.md#native-macos-window-with-core-audio).
 
+### Comparing spatial playback
+
+For a source-build listening experiment, build the two backends from the
+repository root. Both use SIMD; only the second enables the 64-frame spatial
+limiter.
+
+```bash
+MACOSX_DEPLOYMENT_TARGET=14.2 cmake -S native -B native/build-current/compare-standard \
+  -DCMAKE_BUILD_TYPE=Release -DEAR_TUNER_ENABLE_SIMD=ON \
+  -DEAR_TUNER_ENABLE_SPATIAL_LIMITER=OFF
+MACOSX_DEPLOYMENT_TARGET=14.2 cmake -S native -B native/build-current/compare-spatial64 \
+  -DCMAKE_BUILD_TYPE=Release -DEAR_TUNER_ENABLE_SIMD=ON \
+  -DEAR_TUNER_ENABLE_SPATIAL_LIMITER=ON -DEAR_TUNER_SPATIAL_DELAY_FRAMES=64
+cmake --build native/build-current/compare-standard --target ear_tuner_macos
+cmake --build native/build-current/compare-spatial64 --target ear_tuner_macos
+```
+
+Quit Ear Tuner completely, then start the normal native window launcher:
+
+```bash
+bash 'experiments/eacp/Ear Tuner.command'
+```
+
+When both builds are present, **Experimental > Spatial limiter** switches
+between them. It starts off for each app launch, keeps your saved profile, and
+restarts capture if Ear Tuner is enabled, which may briefly interrupt sound.
+Compare the same passage at the same low volume. Comfort and stereo linking
+start off in both Mac backends. The spatial build's 64-frame lookahead adds
+about 1.33 ms at 48 kHz to both ears, not total system latency. The limiter is
+experimental and is not a hearing-safety guarantee.
+
 ## Browser build and launch
 
 Install the project's normal development dependencies, then:
@@ -145,18 +176,26 @@ separate from the packaged app. Choose one command:
 pnpm run test:macos:live
 # Or, with a 30-second window to manually switch the default stereo output:
 pnpm run test:macos:live --switch-output
+# Or, listen to a continuous tone through enable and disable:
+pnpm run test:macos:live --transition
 ```
 
-The test plays one-second, -40 dBFS stereo tones. It compares a dry callback
-(both modes Off) with Strong Quiet Sounds, checks the new output if requested,
-simulates wake while on and off, and checks disable, re-enable and quit. The
-live probe counts non-silent stereo frames that pass unchanged or increase by
-more than 25% in both channels. With the experimental spatial limiter, the probe
-aligns the reference with the 20- or 64-frame playback delay before comparing
-samples. Each measurement requires at least a quarter second of matching frames
-from the same owned process. No captured samples are saved. The test uses
-temporary settings, never changes the default output, and prints native startup
-and cleanup diagnostics on exit.
+The standard test plays one-second, -40 dBFS stereo tones. It compares a dry
+callback (both modes Off) with Strong Quiet Sounds, checks the new output if
+requested, simulates wake while on and off, and checks disable, re-enable and
+quit. The live probe counts non-silent stereo frames that pass unchanged or
+increase by more than 25% in both channels. With the experimental spatial
+limiter, the probe aligns the reference with the 20- or 64-frame playback delay
+before comparing samples. Each measurement requires at least a quarter second of
+matching frames from the same owned process. No captured samples are saved. The
+test uses temporary settings, never changes the default output, and prints
+native startup and cleanup diagnostics on exit.
+
+The transition check plays a continuous -40 dBFS tone while enabling and
+disabling capture twice. Listen for interruptions at the logged transitions. The
+reported times measure control requests, not the duration of any audio dropout.
+The test stops the tone and releases capture on exit, uses temporary settings,
+and does not record audio.
 
 These checks measure the callback, not what reached your ears. Listen for
 silence, doubled audio or dropouts, and confirm the off references sound the

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from ear_tuner import macos_service
+from ear_tuner import macos_desktop, macos_service
 from ear_tuner.desktop_options import DesktopOptions
 from ear_tuner.desktop_server import _menu_action
 from ear_tuner.macos_desktop import MacOSDesktopPlugin
@@ -87,6 +87,92 @@ temporary.write_text(str(server.server_address[1]))
 temporary.replace(port)
 server.serve_forever()
 """
+
+
+class MacOSLauncherTests(unittest.TestCase):
+    def test_native_window_uses_comparison_builds_when_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            paths = tuple(
+                root / "native" / "build-current" / name / "ear_tuner_macos"
+                for name in ("compare-standard", "compare-spatial64")
+            )
+            for path in (
+                *paths,
+                root / "dist-web" / "index.html",
+                root / "tmp/gui/desktop",
+            ):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            with (
+                patch.object(macos_desktop.sys, "platform", "darwin"),
+                patch.object(macos_desktop, "desktop_root", return_value=root),
+                patch.object(Path, "home", return_value=root),
+                patch.object(macos_desktop, "run_desktop_server") as server,
+                patch.object(macos_desktop.logging, "basicConfig"),
+                patch.object(macos_desktop.logging, "FileHandler"),
+            ):
+                for arguments, expected in (
+                    (["ear-tuner", "--native-window"], paths[0]),
+                    (
+                        [
+                            "ear-tuner",
+                            "--native-window",
+                            "--native-backend",
+                            str(paths[1]),
+                        ],
+                        paths[1],
+                    ),
+                ):
+                    with patch.object(sys, "argv", arguments):
+                        self.assertEqual(macos_desktop.main(), 0)
+                    plugin = server.call_args.args[1]()
+                    self.assertEqual(plugin._mac_audio.executable, expected)
+                    self.assertEqual(plugin._spatial_backends, paths)
+
+    def test_selected_backend_is_used_for_devices_and_desktop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            backend = (root / "alternate-backend").resolve()
+            backend.touch()
+            (root / "dist-web").mkdir()
+            (root / "dist-web" / "index.html").touch()
+            with (
+                patch.object(macos_desktop.sys, "platform", "darwin"),
+                patch.object(macos_desktop, "desktop_root", return_value=root),
+                patch.object(Path, "home", return_value=root),
+                patch.object(macos_desktop.subprocess, "run") as run,
+                patch.object(macos_desktop, "run_desktop_server") as server,
+                patch.object(macos_desktop.logging, "basicConfig"),
+                patch.object(macos_desktop.logging, "FileHandler"),
+            ):
+                run.return_value.returncode = 0
+                with patch.object(
+                    sys,
+                    "argv",
+                    ["ear-tuner", "--native-backend", str(backend), "--list-devices"],
+                ):
+                    self.assertEqual(macos_desktop.main(), 0)
+                run.assert_called_once_with(
+                    [str(backend), "--list-devices"], check=False
+                )
+                with patch.object(
+                    sys, "argv", ["ear-tuner", "--native-backend", str(backend)]
+                ):
+                    self.assertEqual(macos_desktop.main(), 0)
+                plugin = server.call_args.args[1]()
+                self.assertEqual(plugin._mac_audio.executable, backend)
+
+    def test_selected_backend_must_exist(self):
+        with (
+            patch.object(macos_desktop.sys, "platform", "darwin"),
+            patch.object(
+                sys, "argv", ["ear-tuner", "--native-backend", "/missing/backend"]
+            ),
+            self.assertRaises(SystemExit) as result,
+        ):
+            macos_desktop.main()
+        self.assertEqual(result.exception.code, 2)
 
 
 class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -269,6 +355,33 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.service, "execute", AsyncMock(return_value=False)):
             with self.assertRaisesRegex(RuntimeError, "Audio startup failed"):
                 await plugin.restore()
+        settings.setSetting.assert_not_called()
+
+    async def test_spatial_switch_restores_previous_backend_if_start_fails(self):
+        root = Path(self.temporary.name)
+        paths = (root / "standard", root / "spatial")
+        for path in paths:
+            path.touch()
+        self.service.executable = paths[0]
+        settings = Mock()
+        settings.getSetting.return_value = DEFAULT_EAR_TUNER
+        plugin = MacOSDesktopPlugin(
+            settings,
+            self.service,
+            self.logger,
+            native_window=True,
+            spatial_backends=paths,
+        )
+        plugin._stopped = False
+        with patch.object(
+            plugin, "_apply_profile", AsyncMock(side_effect=[True, False, True])
+        ) as apply:
+            self.assertFalse(await plugin.set_spatial_limiter(True, False))
+        self.assertEqual(apply.await_count, 3)
+        self.assertEqual(self.service.executable, paths[0])
+        self.assertEqual(
+            await plugin.get_spatial_limiter(), {"available": True, "enabled": False}
+        )
         settings.setSetting.assert_not_called()
 
     async def test_native_power_waits_for_explicit_enable_and_retries_failed_capture(
@@ -484,6 +597,53 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNotNone(self.children[0].returncode)
         self.assertFalse(await client.is_healthy())
+
+    async def test_spatial_switch_restarts_only_when_active_and_keeps_profile(self):
+        self.assertTrue(await self.service.execute("start"))
+        self.assertTrue(await self.service.execute("stop"))
+        paths = (self.root / "standard", self.root / "spatial")
+        for path in paths:
+            path.touch()
+        self.service.executable = paths[0]
+        settings = SettingsManager("settings", str(self.root))
+        profile = DEFAULT_EAR_TUNER | {
+            "enabled": False,
+            "separate_channels": True,
+            "left_mode": 2,
+            "right_mode": 0,
+            "left_level": 3,
+        }
+        settings.setSetting("ear_tuner", profile)
+        plugin = MacOSDesktopPlugin(
+            settings,
+            self.service,
+            self.logger,
+            native_window=True,
+            spatial_backends=paths,
+        )
+        await plugin.restore()
+        try:
+            self.assertTrue(await plugin.set_spatial_limiter(True, False))
+            self.assertEqual(len(self.children), 1)
+            self.assertEqual(self.service.executable, paths[1])
+            self.assertFalse(await plugin.set_spatial_limiter(False, False))
+            off = await plugin.get_ear_tuner()
+            self.assertTrue(
+                await plugin.set_ear_tuner({**off, "enabled": True, "expected": off})
+            )
+            self.assertEqual(len(self.children), 2)
+            self.assertTrue(await plugin.set_spatial_limiter(False, True))
+            self.assertEqual(len(self.children), 3)
+            self.assertIsNotNone(self.children[1].returncode)
+            self.assertEqual(self.service.executable, paths[0])
+            self.assertEqual(await plugin.audio_state(), "enabled")
+            sent = json.loads(self.record.read_text())
+            self.assertEqual(sent["left_mode"], ["2"])
+            self.assertEqual(sent["right_mode"], ["0"])
+            self.assertEqual(sent["left_level"], ["3"])
+            self.assertEqual(settings.getSetting("ear_tuner"), profile)
+        finally:
+            await plugin.stop()
 
     async def test_real_truncated_and_foreign_diagnostics_block_control_updates(self):
         self.assertTrue(await self.service.execute("start"))
@@ -747,6 +907,56 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertIsNone(self.service._process)
         self.assertIsNotNone(self.children[-1].returncode)
+
+    async def test_transition_check_keeps_tone_running_and_releases_capture(self):
+        settings = SettingsManager("settings", str(self.root))
+        settings.setSetting("ear_tuner", {**DEFAULT_EAR_TUNER, "enabled": True})
+        player = Mock(returncode=None)
+        player.wait = AsyncMock(return_value=0)
+        player.terminate.side_effect = lambda: setattr(player, "returncode", -15)
+
+        with (
+            patch.object(
+                macos_smoke, "start_transition_tone", AsyncMock(return_value=player)
+            ),
+            patch.object(macos_smoke, "transition_pause", AsyncMock()) as pause,
+        ):
+            await macos_smoke.check_transition(
+                self.service, settings, self.root / "mock.wav"
+            )
+        self.assertEqual(pause.await_count, 5)
+        self.assertEqual(len(self.children), 2)
+        self.assertTrue(all(child.returncode is not None for child in self.children))
+        self.assertIsNone(self.service._process)
+        player.terminate.assert_called_once()
+        player.wait.assert_awaited_once()
+
+    async def test_transition_check_releases_capture_if_tone_ends(self):
+        settings = SettingsManager("settings", str(self.root))
+        player = Mock(returncode=None)
+        player.wait = AsyncMock(return_value=1)
+        pauses = 0
+
+        async def end_tone():
+            nonlocal pauses
+            pauses += 1
+            if pauses == 2:
+                player.returncode = 1
+
+        with (
+            patch.object(
+                macos_smoke, "start_transition_tone", AsyncMock(return_value=player)
+            ),
+            patch.object(macos_smoke, "transition_pause", end_tone),
+            self.assertRaisesRegex(RuntimeError, "test tone ended"),
+        ):
+            await macos_smoke.check_transition(
+                self.service, settings, self.root / "mock.wav"
+            )
+        self.assertIsNone(self.service._process)
+        self.assertEqual(len(self.children), 1)
+        self.assertIsNotNone(self.children[0].returncode)
+        player.wait.assert_awaited_once()
 
     async def test_manual_stop_and_start_release_child_and_restore_controls(self):
         settings = SettingsManager("settings", str(self.root))

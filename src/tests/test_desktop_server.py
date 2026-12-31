@@ -159,6 +159,46 @@ class DesktopServerTests(unittest.TestCase):
         self.assertEqual(self._request("POST", "/api/audio-service", "{}")[0], 404)
         self.assertEqual(self._request("GET", "/api/windows-output")[0], 404)
         self.assertEqual(self._request("POST", "/api/desktop-menu", "{}")[0], 403)
+        self.assertEqual(self._request("GET", "/api/spatial-limiter")[0], 404)
+        self.assertEqual(self._request("POST", "/api/spatial-limiter", "{}")[0], 404)
+
+    def test_spatial_control_requires_mac_host_origin_and_matching_boolean_fields(self):
+        self.plugin.on_demand = True
+        self.plugin.get_spatial_limiter = AsyncMock(
+            return_value={"available": True, "enabled": False}
+        )
+        self.plugin.set_spatial_limiter = AsyncMock(return_value=True)
+        self._start_server()
+        status, body, _ = self._request("GET", "/api/spatial-limiter")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"available": True, "enabled": False})
+        payload = {"enabled": True, "expected": False}
+        headers = {"Content-Type": "application/json"}
+        self.assertEqual(
+            self._request("POST", "/api/spatial-limiter", json.dumps(payload), headers)[
+                0
+            ],
+            403,
+        )
+        headers["Origin"] = f"http://{self.host}:{self.port}"
+        self.assertEqual(
+            self._request("POST", "/api/spatial-limiter", json.dumps(payload), headers)[
+                0
+            ],
+            200,
+        )
+        self.plugin.set_spatial_limiter.assert_awaited_once_with(True, False)
+        for invalid in (
+            {"enabled": 1, "expected": False},
+            {"enabled": True},
+            {**payload, "extra": False},
+        ):
+            self.assertEqual(
+                self._request(
+                    "POST", "/api/spatial-limiter", json.dumps(invalid), headers
+                )[0],
+                400,
+            )
 
     def test_on_demand_power_accepts_only_same_origin_profile_updates(self):
         self.plugin.on_demand = True

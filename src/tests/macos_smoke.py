@@ -86,11 +86,12 @@ def check_window(root: Path, work: Path, settings: SettingsManager) -> None:
     print("PASS: saved-on cold start stayed off; menu hide/reopen and close")
 
 
-def make_tone(path: Path) -> None:
+def make_tone(path: Path, seconds: int = 1) -> None:
     rate = 48000
+    frames = rate * seconds
     samples = array("h")
-    for i in range(rate):
-        fade = min(i, rate - i - 1, 960) / 960
+    for i in range(frames):
+        fade = min(i, frames - i - 1, 960) / 960
         sample = round(327 * fade * math.sin(2 * math.pi * 440 * i / rate))
         samples.extend((sample, sample))
     with wave.open(str(path), "wb") as output:
@@ -102,6 +103,79 @@ async def play(tone: Path) -> None:
     await asyncio.to_thread(
         subprocess.run, ["/usr/bin/afplay", tone], check=True, timeout=6
     )
+
+
+async def start_transition_tone(tone: Path) -> asyncio.subprocess.Process:
+    return await asyncio.create_subprocess_exec("/usr/bin/afplay", str(tone))
+
+
+async def transition_pause() -> None:
+    await asyncio.sleep(2)
+
+
+async def check_transition(
+    audio: MacOSAudioService, settings: SettingsManager, tone: Path
+) -> None:
+    plugin = MacOSDesktopPlugin(settings, audio, LOGGER, native_window=True)
+    options = DesktopOptions(tone.parent, background_by_default=True)
+    options.executable = None
+    player = None
+    try:
+        await plugin.restore()
+        if (await plugin.get_ear_tuner())["enabled"] or audio._process is not None:
+            raise RuntimeError(
+                "Capture was not off at the start of the transition test"
+            )
+        player = await start_transition_tone(tone)
+        LOGGER.info("Listen to the continuous tone; transitions begin in two seconds.")
+        for action, expected in (
+            ("enable", "enabled"),
+            ("bypass", "stopped"),
+            ("enable", "enabled"),
+            ("bypass", "stopped"),
+        ):
+            await transition_pause()
+            if player.returncode is not None:
+                raise RuntimeError("The test tone ended before all transitions")
+            LOGGER.info("%s requested", "Disable" if action == "bypass" else "Enable")
+            started = asyncio.get_running_loop().time()
+            state = await _menu_action(plugin, options, action)
+            elapsed = (asyncio.get_running_loop().time() - started) * 1000
+            if state["audio"] != expected:
+                raise RuntimeError(f"Expected {expected}, got {state['audio']}")
+            if (audio._process is not None) != (expected == "enabled"):
+                raise RuntimeError(f"Capture process does not match {expected}")
+            if player.returncode is not None:
+                raise RuntimeError("The test tone ended during a transition")
+            LOGGER.info("%s confirmed in %.0f ms", expected.capitalize(), elapsed)
+        await transition_pause()
+        if player.returncode is not None:
+            raise RuntimeError(
+                "The test tone ended before the final listening interval"
+            )
+        LOGGER.info(
+            "Transitions complete. Timing is control latency, not measured audio dropout."
+        )
+    finally:
+        try:
+            if player is not None:
+                if player.returncode is None:
+                    try:
+                        player.terminate()
+                    except ProcessLookupError:
+                        pass
+                try:
+                    await asyncio.wait_for(player.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    try:
+                        player.kill()
+                    except ProcessLookupError:
+                        pass
+                    await player.wait()
+                    raise RuntimeError("The test tone did not stop after termination")
+        finally:
+            if not await plugin.stop():
+                raise RuntimeError("Quit failed to stop the owned child")
 
 
 def request_switch() -> None:
@@ -219,10 +293,19 @@ def main() -> None:
         action="store_true",
         help="Wait for a manual default output change",
     )
+    parser.add_argument(
+        "--transition",
+        action="store_true",
+        help="Play a continuous tone across enable and disable for listening",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if sys.platform != "darwin" or (args.switch_output and not args.live):
-        parser.error("Requires macOS; --switch-output requires --live")
+    if sys.platform != "darwin" or (
+        (args.switch_output or args.transition) and not args.live
+    ):
+        parser.error("Requires macOS; --switch-output and --transition require --live")
+    if args.switch_output and args.transition:
+        parser.error("--switch-output and --transition are separate checks")
     root = desktop_root()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
@@ -245,11 +328,14 @@ def main() -> None:
                 LOGGER,
             )
             tone = work / "reference.wav"
-            make_tone(tone)
+            make_tone(tone, seconds=90 if args.transition else 1)
             os.environ["EAR_TUNER_MACOS_PROBE"] = "1"
             signal.signal(signal.SIGTERM, signal.default_int_handler)
             try:
-                asyncio.run(check_audio(audio, settings, tone, args.switch_output))
+                if args.transition:
+                    asyncio.run(check_transition(audio, settings, tone))
+                else:
+                    asyncio.run(check_audio(audio, settings, tone, args.switch_output))
             finally:
                 if audio.log_path.exists():
                     print(audio.log_path.read_text(), file=sys.stderr)

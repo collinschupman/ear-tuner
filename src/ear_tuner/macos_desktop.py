@@ -25,6 +25,7 @@ class MacOSDesktopPlugin(DesktopAudioSession):
         *,
         at_login: bool = False,
         native_window: bool = False,
+        spatial_backends: tuple[Path, Path] | None = None,
     ):
         super().__init__(
             settings,
@@ -39,6 +40,11 @@ class MacOSDesktopPlugin(DesktopAudioSession):
         self._closed = False
         self._starting = False
         self._start_failed = False
+        self._switching_spatial = False
+        self._spatial_backends = spatial_backends
+        self._spatial_enabled = bool(
+            spatial_backends and routing.executable == spatial_backends[1]
+        )
 
     async def restore(self) -> None:
         if not self.on_demand:
@@ -118,7 +124,7 @@ class MacOSDesktopPlugin(DesktopAudioSession):
             self._starting = False
 
     async def audio_state(self) -> str:
-        if self._starting:
+        if self._starting or self._switching_spatial:
             return "starting"
         if (
             self.on_demand
@@ -133,6 +139,66 @@ class MacOSDesktopPlugin(DesktopAudioSession):
             return "start_failed"
         return await super().audio_state()
 
+    async def get_spatial_limiter(self) -> dict[str, bool]:
+        async with self._lifecycle_lock:
+            return {
+                "available": bool(
+                    self._spatial_backends
+                    and all(path.is_file() for path in self._spatial_backends)
+                ),
+                "enabled": self._spatial_enabled,
+            }
+
+    async def set_spatial_limiter(self, enabled: bool, expected: bool) -> bool:
+        async with self._lifecycle_lock:
+            backends = self._spatial_backends
+            if (
+                self._closed
+                or not backends
+                or not all(path.is_file() for path in backends)
+                or self._spatial_enabled != expected
+            ):
+                self._logger.warning(
+                    "Spatial limiter selection is unavailable or stale"
+                )
+                return False
+            if enabled == expected:
+                return True
+            if not self._stopped and self._mac_audio.stereo_unavailable:
+                self._logger.warning(
+                    "Cannot switch limiter while stereo is unavailable"
+                )
+                return False
+            if self._stopped:
+                if self._stop_failed:
+                    self._logger.warning(
+                        "Cannot switch limiter until capture has stopped"
+                    )
+                    return False
+                self._mac_audio.executable = backends[int(enabled)]
+                self._spatial_enabled = enabled
+                return True
+
+            profile = await self.get_ear_tuner()
+            previous = self._mac_audio.executable
+            self._switching_spatial = True
+            try:
+                if not await self._apply_profile({**profile, "enabled": False}):
+                    return False
+                self._mac_audio.executable = backends[int(enabled)]
+                if await self._apply_profile(profile):
+                    self._spatial_enabled = enabled
+                    return True
+                self._mac_audio.executable = previous
+                if not self._stop_failed and not self._closed:
+                    if not await self._apply_profile(profile):
+                        self._logger.warning(
+                            "Could not restore the previous audio backend"
+                        )
+                return False
+            finally:
+                self._switching_spatial = False
+
     async def set_audio_service(self, running: bool) -> bool:
         if self.on_demand:
             self._logger.warning("Use the native Ear Tuner power switch")
@@ -146,6 +212,9 @@ def main() -> int:
     parser.add_argument("--login", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, help="Local web UI port")
     parser.add_argument(
+        "--native-backend", type=Path, help="Use a specific native backend build"
+    )
+    parser.add_argument(
         "--native-window", action="store_true", help="Open the experimental EACP window"
     )
     arguments = parser.parse_args()
@@ -154,9 +223,24 @@ def main() -> int:
     if arguments.port is not None and not 1 <= arguments.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     root = desktop_root()
-    executable = root / "native" / "build-current" / "ear_tuner_macos"
+    executable = arguments.native_backend or (
+        root / "native" / "build-current" / "ear_tuner_macos"
+    )
+    spatial_backends = None
+    if arguments.native_window:
+        pair = tuple(
+            (root / "native" / "build-current" / name / "ear_tuner_macos").resolve()
+            for name in ("compare-standard", "compare-spatial64")
+        )
+        if all(path.is_file() for path in pair) and (
+            arguments.native_backend is None or executable.resolve() in pair
+        ):
+            spatial_backends = (pair[0], pair[1])
+            if arguments.native_backend is None:
+                executable = pair[0]
     if not executable.is_file():
-        parser.error("Build the native ear_tuner_macos target first; see docs/MACOS.md")
+        parser.error(f"Native backend not found: {executable}")
+    executable = executable.resolve()
     if arguments.list_devices:
         return subprocess.run(
             [str(executable), "--list-devices"], check=False
@@ -205,6 +289,7 @@ def main() -> int:
                     logger,
                     at_login=arguments.login,
                     native_window=arguments.native_window,
+                    spatial_backends=spatial_backends,
                 ),
                 port=arguments.port or (0 if arguments.native_window else 5173),
                 window_command=window_command,

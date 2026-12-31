@@ -138,8 +138,9 @@ the macOS and Windows runtimes are enabled on their respective platforms.
 `EAR_TUNER_ENABLE_SPATIAL_LIMITER` defaults to `OFF`. Enabling it builds the
 Core Audio, WASAPI or PipeWire host with adaptive true-peak limiting on the
 focused signal. Matching non-Off modes and strengths start with 80% gain
-linking; the existing stereo-link tuning control still works. Mismatched
-profiles ramp back to independent gains. No audio is mixed between ears.
+linking, except on Mac, where linking starts off for the limiter comparison.
+The existing stereo-link tuning control still works. Mismatched profiles ramp
+back to independent gains. No audio is mixed between ears.
 
 With the experiment enabled, `EAR_TUNER_SPATIAL_DELAY_FRAMES` selects 64
 (default, 1.333 ms at 48 kHz) or 20 (0.417 ms). The shorter preset uses a lower

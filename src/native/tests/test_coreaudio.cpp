@@ -25,6 +25,12 @@ struct Buffers {
 
 }  // namespace
 
+TEST_CASE("Core Audio starts without experimental stereo linking", "[coreaudio]")
+{
+    const auto state = std::make_unique<CoreAudioState>();
+    CHECK(state->mControl.mStereoLink.load() == 0.0f);
+}
+
 TEST_CASE("Core Audio sends stereo DSP output to the selected endpoint", "[coreaudio]")
 {
     auto state = std::make_unique<CoreAudioState>();

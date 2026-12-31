@@ -565,11 +565,13 @@ export function App({
   onOpenInfo,
   quickAccessVisible = true,
   onDemandPower,
+  spatialControl,
 }: {
   deckyUi: DeckyUiComponents
   onOpenInfo?: () => void
   quickAccessVisible?: boolean
   onDemandPower?: OnDemandPower
+  spatialControl?: React.ReactNode
 }) {
   const settings = useEarTunerSettings(quickAccessVisible)
   const hydrated = settings !== null
@@ -678,6 +680,7 @@ export function App({
             </div>
           )}
         </PanelSection>
+        {spatialControl}
         <div className="earTunerUsageInstructions">
           <p>Play audio from a game, or use the sample below while tuning.</p>
         </div>
