@@ -160,9 +160,13 @@ if(APPLE)
   option(EAR_TUNER_MAC_FILTER_TEST "Compare live Mac crossovers" OFF)
   if(EAR_TUNER_MAC_FILTER_TEST)
     if(EAR_TUNER_ENABLE_SIMD)
-      message(FATAL_ERROR "Use a separate scalar build for the filter comparison")
+      message(
+        FATAL_ERROR "Use a separate scalar build for the filter comparison"
+      )
     endif()
-    target_compile_definitions(ear_tuner_core PUBLIC EAR_TUNER_MAC_FILTER_TEST=1)
+    target_compile_definitions(
+      ear_tuner_core PUBLIC EAR_TUNER_MAC_FILTER_TEST=1
+    )
   endif()
   add_library(
     ear_tuner_macos_audio STATIC
