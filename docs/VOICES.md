@@ -12,37 +12,37 @@ c++ -std=c++17 -O3 -Isrc -Isrc/native/core "$tools/voices_probe.cpp" -o "$out/pr
 MPLBACKEND=Agg python3 "$tools/release_study.py" "$out/probe" > "$out/release.csv"
 ```
 
-All paths use the original sequential splitter, 48 kHz, Voices, 5 ms attack
-and unchanged thresholds, gains and ratio. Fast changes both envelope and
-gain release from 100 to 50 ms. Adaptive runs both compressors per band and
-blends toward normal as above-threshold samples accumulate (binary activity
-smoothed with 150 ms rise, 350 ms fall; normal at 50% activity). This costs
-extra processing and is not an optimized playback implementation.
+All paths use the original sequential splitter, 48 kHz, Voices, 5 ms attack and
+unchanged thresholds, gains and ratio. Fast changes both envelope and gain
+release from 100 to 50 ms. Adaptive runs both compressors per band and blends
+toward normal as above-threshold samples accumulate (binary activity smoothed
+with 150 ms rise, 350 ms fall; normal at 50% activity). This costs extra
+processing and is not an optimized playback implementation.
 
-The 288 renders cover 1, 2 and 4 kHz, all three strengths plus unity,
-−16 and −12 dBFS peaks from a −40 dBFS floor, three isolated durations
-and ten 100 ms pulses with 100 ms gaps. Quiet reference gains agree within
-0.002 dB. Recovery is time after a step down until all remaining 10 ms
-windows are within 0.1 dB of baseline, not latency or a standardized
-hearing-aid release time. Example: Strong, 2 kHz, −12 dBFS.
+The 288 renders cover 1, 2 and 4 kHz, all three strengths plus unity, −16 and
+−12 dBFS peaks from a −40 dBFS floor, three isolated durations and ten 100 ms
+pulses with 100 ms gaps. Quiet reference gains agree within 0.002 dB. Recovery
+is time after a step down until all remaining 10 ms windows are within 0.1 dB of
+baseline, not latency or a standardized hearing-aid release time. Example:
+Strong, 2 kHz, −12 dBFS.
 
-| Release | After 20 ms | After 200 ms | After 1 s | Background rise |
-|---|---:|---:|---:|---:|
-| Current | 290 ms | 340 ms | 340 ms | 1.06 dB |
-| Fast | 140 ms | 160 ms | 160 ms | 1.55 dB |
-| Adaptive | 160 ms | 270 ms | 300 ms | 1.10 dB |
+| Release  | After 20 ms | After 200 ms | After 1 s | Background rise |
+| -------- | ----------: | -----------: | --------: | --------------: |
+| Current  |      290 ms |       340 ms |    340 ms |         1.06 dB |
+| Fast     |      140 ms |       160 ms |    160 ms |         1.55 dB |
+| Adaptive |      160 ms |       270 ms |    300 ms |         1.10 dB |
 
-The last column is a separate paired-polarity test (stderr): a continuous
-−40 dBFS 1.8 kHz tone under repeated 2 kHz pulses. Compare the 15 and 95 ms
-window centers in the last three interior gaps. The CSV instead tracks
-the same-frequency floor. Faster release did not increase gap rise in every
-condition. After a 200 ms burst, gain still missing at 55 ms was 1.85,
-0.92 and 1.76 dB respectively: adaptive mainly helped after **short** hits.
+The last column is a separate paired-polarity test (stderr): a continuous −40
+dBFS 1.8 kHz tone under repeated 2 kHz pulses. Compare the 15 and 95 ms window
+centers in the last three interior gaps. The CSV instead tracks the
+same-frequency floor. Faster release did not increase gap rise in every
+condition. After a 200 ms burst, gain still missing at 55 ms was 1.85, 0.92 and
+1.76 dB respectively: adaptive mainly helped after **short** hits.
 
-[Moore (2008)](https://pmc.ncbi.nlm.nih.gov/articles/PMC4111434/) reviews
-the tradeoff between fast recovery, pumping and listener comfort. These
-synthetic tests do not measure speech recognition, preference or clinical
-benefit. Compare on live material before choosing a default.
+[Moore (2008)](https://pmc.ncbi.nlm.nih.gov/articles/PMC4111434/) reviews the
+tradeoff between fast recovery, pumping and listener comfort. These synthetic
+tests do not measure speech recognition, preference or clinical benefit. Compare
+on live material before choosing a default.
 
 ### Try the current engine interactively
 
@@ -213,9 +213,9 @@ python3 "$tools/filter_listen.py" "$out/probe" \
   src/frontend/decky/assets/deckySounds.wav native/build-current/listen
 ```
 
-Both renders use the same stereo input at 48 kHz, Voices / Strong per ear,
-and the sample limiter. The only DSP difference is the current versus
-sequential bilinear splitter. Each clip gets a fixed attenuation to match
-integrated loudness, verified after PCM encoding within 0.05 LU of target.
-The short fades at the loop edges are identical. These are pre-rendered
-clips, not a live system output test.
+Both renders use the same stereo input at 48 kHz, Voices / Strong per ear, and
+the sample limiter. The only DSP difference is the current versus sequential
+bilinear splitter. Each clip gets a fixed attenuation to match integrated
+loudness, verified after PCM encoding within 0.05 LU of target. The short fades
+at the loop edges are identical. These are pre-rendered clips, not a live system
+output test.
