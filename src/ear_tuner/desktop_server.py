@@ -46,6 +46,14 @@ class DesktopAudioControl(Protocol):
 
 
 @runtime_checkable
+class LiveFilterControl(Protocol):
+    @property
+    def bilinear(self) -> bool | None: ...
+
+    async def set_bilinear(self, selected: bool) -> bool: ...
+
+
+@runtime_checkable
 class DesktopOutputControl(Protocol):
     async def get_outputs(self) -> dict[str, object]: ...
 
@@ -146,6 +154,13 @@ def _serve_desktop_server(
     web_root = os.path.join(script_directory, "dist-web")
     plugin = create_plugin()
     on_demand = getattr(plugin, "on_demand", False) is True
+    live_filter = (
+        plugin
+        if on_demand
+        and isinstance(plugin, LiveFilterControl)
+        and plugin.bilinear is not None
+        else None
+    )
     window_ready = threading.Event()
     menu_token = secrets.token_urlsafe(32) if window_command and options else ""
 
@@ -224,7 +239,11 @@ def _serve_desktop_server(
                     200,
                     {
                         "running": state in ("enabled", "bypassed"),
+                        "outputName": getattr(plugin, "output_name", None)
+                        if state in ("enabled", "bypassed")
+                        else None,
                         "onDemand": on_demand,
+                        **({"bilinear": live_filter.bilinear} if live_filter else {}),
                         "starting": state == "starting",
                         "startFailed": state == "start_failed",
                         "stereoUnavailable": state in ("waiting_stereo", "no_stereo"),
@@ -248,6 +267,7 @@ def _serve_desktop_server(
             request_path = urlparse(self.path).path
             menu = request_path == "/api/desktop-menu"
             output = request_path == "/api/windows-output"
+            crossover = live_filter is not None and request_path == "/api/live-filter"
             audio_control = request_path == "/api/audio-service" and isinstance(
                 plugin, DesktopAudioControl
             )
@@ -264,7 +284,7 @@ def _serve_desktop_server(
                 if output and not isinstance(plugin, DesktopOutputControl):
                     self.send_error(404)
                     return
-                if on_demand and request_path != "/api/ear-tuner":
+                if on_demand and not crossover and request_path != "/api/ear-tuner":
                     self.send_error(404)
                     return
                 if (
@@ -299,7 +319,13 @@ def _serve_desktop_server(
                     ).result()
                     self.send_json(200, state)
                     return
-                if output and isinstance(plugin, DesktopOutputControl):
+                if crossover and live_filter is not None:
+                    if set(value) != {"bilinear"} or not isinstance(
+                        value["bilinear"], bool
+                    ):
+                        raise ValueError("bilinear must be a boolean")
+                    operation = live_filter.set_bilinear(value["bilinear"])
+                elif output and isinstance(plugin, DesktopOutputControl):
                     if set(value) != {"uid", "expected"} or not all(
                         isinstance(field, str) and field for field in value.values()
                     ):

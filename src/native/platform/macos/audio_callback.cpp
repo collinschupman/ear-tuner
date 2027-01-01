@@ -2,6 +2,7 @@
 
 #include "ear_tuner/audio_block_processor.h"
 
+#include <time.h>
 #include <cmath>
 #include <cstring>
 
@@ -38,10 +39,24 @@ Channel FindChannel(const AudioBufferList *buffers, uint32_t channel)
 
 }  // namespace
 
+void CoreAudioState::RecordCallback(uint32_t frames, uint64_t elapsedNanoseconds)
+{
+    static_assert(std::atomic<uint64_t>::is_always_lock_free);
+    // The device IOProc is the sole writer; diagnostics only read these counters.
+    if (elapsedNanoseconds > mMaximumNanoseconds.load(std::memory_order_relaxed)) {
+        mMaximumNanoseconds.store(elapsedNanoseconds, std::memory_order_relaxed);
+    }
+    if (elapsedNanoseconds * mSampleRate > frames * 1e9) {
+        mDeadlineMisses.fetch_add(1, std::memory_order_relaxed);
+    }
+    mCallbacks.fetch_add(1, std::memory_order_relaxed);
+}
+
 OSStatus ProcessCoreAudio(AudioDeviceID, const AudioTimeStamp *, const AudioBufferList *input,
                           const AudioTimeStamp *, AudioBufferList *output, const AudioTimeStamp *,
                           void *context)
 {
+    const auto started = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     auto &state = *static_cast<CoreAudioState *>(context);
     if (output) {
         for (uint32_t index = 0; index < output->mNumberBuffers; ++index) {
@@ -69,6 +84,10 @@ OSStatus ProcessCoreAudio(AudioDeviceID, const AudioTimeStamp *, const AudioBuff
         state.mLeft[frame] = leftIn.mSamples[frame * leftIn.mStride];
         state.mRight[frame] = rightIn.mSamples[frame * rightIn.mStride];
     }
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+    state.mProcessor.SelectBilinear(state.mBilinear &&
+                                    state.mBilinear->load(std::memory_order_relaxed));
+#endif
     ProcessAudioBlock(state.mControl, state.mProcessor, state.mLeft.data(), state.mRight.data(),
                       state.mLeft.data(), state.mRight.data(), frames,
                       static_cast<float>(state.mSampleRate));
@@ -92,6 +111,6 @@ OSStatus ProcessCoreAudio(AudioDeviceID, const AudioTimeStamp *, const AudioBuff
         leftOut.mSamples[frame * leftOut.mStride] = state.mLeft[frame];
         rightOut.mSamples[frame * rightOut.mStride] = state.mRight[frame];
     }
-    state.mCallbacks.fetch_add(1, std::memory_order_relaxed);
+    state.RecordCallback(frames, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - started);
     return noErr;
 }

@@ -1,8 +1,7 @@
 # macOS desktop (experimental)
 
-This branch adds a standalone browser UI backed by the same settings,
-application coordinator, control API, and C++ DSP as the Decky plugin. Decky,
-PipeWire, and third-party audio drivers are not required.
+The native window and browser UI use the same Core Audio backend and shared C++
+engine. Neither requires Decky, PipeWire, or third-party audio drivers.
 
 ## Prerequisites
 
@@ -11,8 +10,8 @@ PipeWire, and third-party audio drivers are not required.
 - Node.js and pnpm matching the [developer guide](DEVELOPERS.md).
 - Stereo headphones or another stereo output. Start at a low listening volume.
 
-This is a source-checkout desktop host, not a signed/notarized application or
-installer. Live system-audio validation is required before release.
+These instructions cover development builds, not Desktop Preview 1. Live
+system-audio validation is required before release.
 
 For the optional
 [native EACP window](../experiments/eacp/README.md#native-macos-window-with-core-audio),
@@ -21,11 +20,24 @@ below. Both use the same audio backend, settings and single-instance lock.
 
 ## Native Mac app
 
-Open Ear Tuner and adjust your profile. It starts **off**, even at login or when
-an earlier session used audio. Editing your profile needs no audio access. Turn
-on **Enable Ear Tuner** in the window or equalizer menu to process the current
+For an Apple silicon disk image, quit any running copy, open the DMG, drag **Ear
+Tuner** to **Applications**, eject the image and launch the app from
+Applications. Replace the old copy when upgrading. No extra driver, Python
+installation or system extension is needed. If macOS blocks a build, stop rather
+than changing security settings. The public Desktop Preview 1 download is still
+a [different, older ZIP](README.md#macos).
+
+Open **Getting started on Mac** in the app for the first listening steps. Open
+Ear Tuner and adjust your profile. It starts **off**, even at login or when an
+earlier session used audio. Editing your profile needs no audio access. Turn on
+**Enable Ear Tuner** in the window or equalizer menu to process the current
 output. macOS may ask for system audio recording permission. Turning Ear Tuner
 off releases capture and leaves the controls available.
+
+The source build shows the output name reported by Core Audio when available.
+For a comparison without restarting the listening sample, select **None** for
+the ear you're tuning, then switch back. This bypasses the adjustment but keeps
+capture active. Turn **Enable Ear Tuner** off to stop capture and the sample.
 
 The first start allows up to 45 seconds for audio to become ready, including
 time spent answering macOS. Quit interrupts that wait. If access is denied or
@@ -44,6 +56,81 @@ Close hides the window by default. Choose **Show Ear Tuner** from the menu bar
 equalizer to reopen it. **Quit Ear Tuner** stops processing and removes the
 icon. See the
 [native build instructions](../experiments/eacp/README.md#native-macos-window-with-core-audio).
+
+### Package a local Mac build
+
+On Apple silicon, complete the
+[EACP checkout](../experiments/eacp/README.md#build-from-source) and activate
+your Python virtual environment. From the repository root:
+
+```sh
+python3 -m pip install pyinstaller==6.16.0
+pnpm run package:macos
+cd tmp/packages
+shasum -a 256 -c Ear-Tuner-macOS.zip.sha256 Ear-Tuner-macOS.dmg.sha256
+```
+
+The command rebuilds the app, checks the launcher and native helpers against the
+macOS 14.2 deployment target, and smoke-tests the unpacked ZIP without capturing
+audio. It also creates and verifies a disk image with the same app, an
+Applications shortcut and `Start Here.txt`. The app is ad-hoc signed, not
+notarized. If macOS blocks it, leave security settings in place. Neither archive
+is published by this command.
+
+The packaging check also mounts the DMG read-only, copies the app to a temporary
+Applications folder, ejects the image, verifies the copied signature and
+launches the offline smoke test from that copy. It does not install into
+`/Applications`.
+
+### Local filter comparison
+
+After native window setup, build the experimental helper separately:
+
+```sh
+pnpm run build:macos:window
+cmake -S native -B tmp/live -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.2 \
+  -DEAR_TUNER_MAC_FILTER_TEST=ON -DEAR_TUNER_ENABLE_SIMD=OFF
+cmake --build tmp/live --target ear_tuner_macos
+python3 experiments/eacp/package.py --mac-filter-test
+```
+
+Quit other Ear Tuner instances and open `tmp/live-test/Ear Tuner.app`.
+Start at low volume, play any Mac audio and enable Ear Tuner. Choose a
+non-None focus and switch between **Current** and **Bilinear**. Both
+scalar compressor paths stay warm and crossfade over 20 ms before the
+shared limiter. Settings are identical, not loudness matched. Nothing
+records or saves the audio. Turn off Ear Tuner to stop monitoring.
+The test uses a separate tuning profile and starts with Current on each
+launch. The normal helper has no filter switch.
+
+### Prepare a signed Mac distribution
+
+Use a clean Apple silicon release checkout with the same build prerequisites.
+Install a **Developer ID Application** certificate with its private key in
+Keychain. Use `xcrun notarytool store-credentials` interactively to create a
+Keychain profile. Do not put credentials in the repository or command line.
+
+```sh
+export EAR_TUNER_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+export EAR_TUNER_NOTARY_PROFILE="ear-tuner-notary"
+export EAR_TUNER_MAC_VERSION="1.0.0" # example; use the intended release version
+pnpm run package:macos:distribution
+```
+
+This opt-in command sends the signed app archive and disk image to Apple for
+notarization. It requires a valid identity, signs the native helpers and bundle
+with hardened runtime, staples and validates both tickets, and checks
+Gatekeeper. Only the DMG and SHA-256 file go to
+`tmp/packages/distribution/<version>/`. Never distribute the local test archives
+in `tmp/packages/` as signed builds. No GitHub release is created.
+
+Before linking a public download, follow the
+[release checklist](RELEASE_CHECKLIST.md) on a different Mac using a browser
+download so Gatekeeper and first-launch permissions are tested. Check macOS 14.2
+as well as the current OS. Verify an upgrade keeps tuning, capture starts off,
+and uninstalling after turning off Launch at login and quitting leaves normal
+playback intact. Keep the experimental label until these checks and live
+playback testing pass.
 
 ## Browser build and launch
 
@@ -155,6 +242,12 @@ more than 25% in both channels. Each measurement requires at least a quarter
 second of matching frames from the same owned process. No captured samples are
 saved. The test uses temporary settings, never changes the default output, and
 prints native startup and cleanup diagnostics on exit.
+
+Core Audio diagnostics expose `maximum_nanoseconds` and `deadline_misses` per
+native process. Each successful callback is timed against its own frame count
+divided by the sample rate. The live probe reports the session maximum and fails
+if the overrun count rises during a tone. These are processing durations, not
+scheduling delays, end-to-end latency or audible dropout counts.
 
 These checks measure the callback, not what reached your ears. Listen for
 silence, doubled audio or dropouts, and confirm the off references sound the

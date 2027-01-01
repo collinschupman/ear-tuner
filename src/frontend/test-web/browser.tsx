@@ -22,6 +22,7 @@ function BrowserPreview() {
     >
       {showInfo ? (
         <DeckyInfoPage
+          desktop
           deckyUi={previewDeckyUi}
           onBack={() => setShowInfo(false)}
         />

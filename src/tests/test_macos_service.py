@@ -102,6 +102,37 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
         self.process = Mock(pid=1234, returncode=None)
         self.process.wait = AsyncMock(return_value=0)
 
+    async def test_live_filter_requires_owned_ack_and_recovers_on_mismatch(self):
+        self.assertFalse(await self.service.set_bilinear(True))
+        live = MacOSAudioService(
+            Path("/native/ear_tuner_live"), self.service.log_path, self.logger
+        )
+        self.assertTrue(await live.set_bilinear(True))
+        self.assertIsNone(live._process)
+        live._process = self.process
+        self.process.stdin.drain = AsyncMock()
+        status = dict(
+            platform="coreaudio",
+            session=live._session,
+            pid=self.process.pid,
+            output_uid="headphones",
+            audio_ready=True,
+            bilinear=True,
+        )
+        with patch.object(
+            live,
+            "_read_diagnostics",
+            side_effect=[status, {**status, "bilinear": False}],
+        ):
+            self.assertTrue(await live.set_bilinear(False))
+        self.process.stdin.write.assert_called_once_with(b"A")
+        with patch.object(
+            live, "_read_diagnostics", return_value={**status, "bilinear": False}
+        ):
+            self.assertFalse(await live.set_bilinear(True))
+        self.assertFalse(live.bilinear)
+        self.process.terminate.assert_called_once()
+
     async def test_readiness_requires_owned_process_and_audio_callbacks(self):
         self.service._process = self.process
         self.service._session = "our-session"
@@ -110,11 +141,13 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
             "session": "our-session",
             "pid": 1234,
             "output_uid": "headphones-uid",
+            "output_name": "USB Headphones",
             "audio_ready": True,
         }
         with patch.object(self.service, "_read_diagnostics", return_value=diagnostics):
             self.assertTrue(await self.service.output_ready())
             self.assertEqual(await self.service.current_output(), "headphones-uid")
+            self.assertEqual(self.service.output_name, "USB Headphones")
             for key, bad in (
                 ("session", "another-session"),
                 ("pid", 999),
@@ -125,6 +158,7 @@ class MacOSServiceTests(unittest.IsolatedAsyncioTestCase):
                 previous = diagnostics[key]
                 diagnostics[key] = bad
                 self.assertFalse(await self.service.output_ready())
+                self.assertIsNone(self.service.output_name)
                 diagnostics[key] = previous
             self.process.returncode = 1
             self.assertFalse(await self.service.output_ready())
@@ -680,7 +714,14 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.service.execute("stop"))
         settings = SettingsManager("settings", str(self.root))
         settings.setSetting("ear_tuner", {**DEFAULT_EAR_TUNER, "enabled": True})
-        counters = dict(sample_rate=48000, callbacks=1, dry_frames=0, boosted_frames=0)
+        counters = dict(
+            sample_rate=48000,
+            callbacks=1,
+            dry_frames=0,
+            boosted_frames=0,
+            deadline_misses=1,
+            maximum_nanoseconds=6000000,
+        )
         diagnostics = self.service._read_diagnostics
         phases = []
 
@@ -725,6 +766,25 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(all(child.returncode is not None for child in self.children))
 
+    async def test_mac_probe_rejects_a_new_overrun_during_audible_playback(self):
+        self.assertTrue(await self.service.execute("start"))
+        before = self.service._read_diagnostics() | dict(
+            sample_rate=48000, dry_frames=0, deadline_misses=0, maximum_nanoseconds=10
+        )
+        after = before | dict(
+            dry_frames=24000, deadline_misses=1, maximum_nanoseconds=6000000
+        )
+        with (
+            patch.object(macos_smoke, "play", new_callable=AsyncMock),
+            patch.object(
+                self.service, "_read_diagnostics", side_effect=[before, before, after]
+            ),
+            self.assertRaisesRegex(RuntimeError, "deadline misses"),
+        ):
+            await macos_smoke.measure(
+                self.service, self.root / "mock.wav", "dry_frames"
+            )
+
     async def test_mac_probe_rejects_silent_callbacks_and_stops_child(self):
         self.assertTrue(await self.service.execute("start"))
         self.assertTrue(await self.service.execute("stop"))
@@ -766,6 +826,34 @@ class MacOSProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 json.loads(self.record.read_text())["focus_enabled"], ["1"]
             )
             self.assertTrue(settings.getSetting("ear_tuner")["enabled"])
+        finally:
+            await plugin.stop()
+
+    async def test_lost_live_edit_reply_restores_confirmed_tuning(self):
+        self.assertTrue(await self.service.execute("start"))
+        self.assertTrue(await self.service.execute("stop"))
+        settings = SettingsManager("settings", str(self.root))
+        plugin = MacOSDesktopPlugin(
+            settings, self.service, self.logger, native_window=True
+        )
+        await plugin.restore()
+        try:
+            off = await plugin.get_ear_tuner()
+            on = {**off, "enabled": True}
+            self.assertTrue(await plugin.set_ear_tuner({**on, "expected": off}))
+            self.mode.write_text("bad-control")
+            self.assertFalse(
+                await plugin.set_ear_tuner({**on, "left_level": 3, "expected": on})
+            )
+            self.assertEqual(json.loads(self.record.read_text())["left_level"], ["3"])
+            self.assertEqual(await plugin.audio_state(), "reconnecting")
+            self.mode.write_text("normal")
+            await plugin.health_check()
+            self.assertEqual(
+                json.loads(self.record.read_text())["left_level"],
+                [str(on["left_level"])],
+            )
+            self.assertEqual(await plugin.audio_state(), "enabled")
         finally:
             await plugin.stop()
 

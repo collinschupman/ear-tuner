@@ -27,6 +27,22 @@ class EarTunerCoordinatorTests(unittest.IsolatedAsyncioTestCase):
             self.settings, self.logger, self.service, self.backend
         )
 
+    async def test_only_new_desktop_profiles_start_on_weak(self):
+        profiles = {}
+        self.settings.getSetting.side_effect = profiles.get
+        desktop = DesktopAudioSession(
+            self.settings, self.logger, self.service, self.backend
+        )
+        self.assertEqual(
+            await desktop.get_ear_tuner(), focus_settings(left_level=1, right_level=1)
+        )
+        self.assertEqual(await self.audio.get_ear_tuner(), focus_settings())
+        profiles["audio_focus"] = focus_settings(left_level=3)
+        self.assertEqual(await desktop.get_ear_tuner(), profiles["audio_focus"])
+        profiles["ear_tuner"] = focus_settings(right_level=3)
+        self.assertEqual(await desktop.get_ear_tuner(), profiles["ear_tuner"])
+        self.settings.setSetting.assert_not_called()
+
     async def test_get_ear_tuner_normalizes_stored_settings(self):
         self.settings.getSetting.return_value = {
             "enabled": "yes",

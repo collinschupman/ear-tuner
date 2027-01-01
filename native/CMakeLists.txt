@@ -157,6 +157,13 @@ endif()
 
 if(APPLE)
   enable_language(OBJCXX)
+  option(EAR_TUNER_MAC_FILTER_TEST "Compare live Mac crossovers" OFF)
+  if(EAR_TUNER_MAC_FILTER_TEST)
+    if(EAR_TUNER_ENABLE_SIMD)
+      message(FATAL_ERROR "Use a separate scalar build for the filter comparison")
+    endif()
+    target_compile_definitions(ear_tuner_core PUBLIC EAR_TUNER_MAC_FILTER_TEST=1)
+  endif()
   add_library(
     ear_tuner_macos_audio STATIC
     ${EAR_TUNER_SOURCE_DIR}/native/platform/macos/audio_callback.cpp
@@ -174,6 +181,9 @@ if(APPLE)
                MACOSX_DEPLOYMENT_TARGET 14.2
   )
   target_compile_options(ear_tuner_macos PRIVATE -fobjc-arc)
+  if(EAR_TUNER_MAC_FILTER_TEST)
+    set_target_properties(ear_tuner_macos PROPERTIES OUTPUT_NAME ear_tuner_live)
+  endif()
   target_link_libraries(
     ear_tuner_macos PRIVATE ear_tuner_macos_audio ear_tuner_posix_http
                             Threads::Threads "-framework Foundation"

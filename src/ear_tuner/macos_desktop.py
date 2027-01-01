@@ -105,7 +105,12 @@ class MacOSDesktopPlugin(DesktopAudioSession):
                 # The monitor reapplies the latest saved tuning once stereo returns.
                 self._reapply_pending = True
                 return True
-            return await self._apply_to_backend(profile)
+            if await self._apply_to_backend(profile):
+                return True
+            # A lost reply does not mean the live edit was never applied.
+            self._reapply_pending = True
+            self._logger.warning("Unconfirmed Mac edit; will restore saved tuning")
+            return False
         self._starting = True
         try:
             self._start_failed = not await self._start(profile)
@@ -116,6 +121,18 @@ class MacOSDesktopPlugin(DesktopAudioSession):
             return True
         finally:
             self._starting = False
+
+    @property
+    def bilinear(self) -> bool | None:
+        return self._mac_audio.bilinear
+
+    async def set_bilinear(self, selected: bool) -> bool:
+        async with self._lifecycle_lock:
+            return not self._closed and await self._mac_audio.set_bilinear(selected)
+
+    @property
+    def output_name(self) -> str | None:
+        return self._mac_audio.output_name
 
     async def audio_state(self) -> str:
         if self._starting:
@@ -155,6 +172,9 @@ def main() -> int:
         parser.error("--port must be between 1 and 65535")
     root = desktop_root()
     executable = root / "native" / "build-current" / "ear_tuner_macos"
+    live = executable.with_name("ear_tuner_live")
+    if arguments.native_window and live.is_file():
+        executable = live
     if not executable.is_file():
         parser.error("Build the native ear_tuner_macos target first; see docs/MACOS.md")
     if arguments.list_devices:
@@ -189,7 +209,9 @@ def main() -> int:
         except BlockingIOError:
             logger.error("Another Ear Tuner desktop instance is already running")
             return 1
-        settings = SettingsManager("settings", str(data))
+        settings = SettingsManager(
+            "live-test" if executable == live else "settings", str(data)
+        )
         settings.read()
         routing = MacOSAudioService(executable, logs / "native.log", logger)
         logger.info(

@@ -25,6 +25,61 @@ struct Buffers {
 
 }  // namespace
 
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+TEST_CASE("Live crossover follows the switch without resetting either ear", "[coreaudio]")
+{
+    for (const int rate : {44100, 48000, 96000}) {
+        auto state = std::make_unique<CoreAudioState>();
+        std::atomic<bool> selected{false};
+        state->mBilinear = &selected;
+        state->mSampleRate = rate;
+        state->mControl.mFocusEnabled = true;
+        state->mControl.mLeftFocusMode = static_cast<uint8_t>(FocusMode::Voices);
+        state->mControl.mLeftFocusLevel = 3;
+        state->mControl.mRightFocusMode = static_cast<uint8_t>(FocusMode::Off);
+        std::array<float, 256> input{}, output{};
+        Buffers<1> source, destination;
+        source.mBuffers[0] = {2, sizeof(input), input.data()};
+        destination.mBuffers[0] = {2, sizeof(output), output.data()};
+        int index = 0;
+        auto render = [&](int blocks) {
+            double dry = 0, wet = 0;
+            for (int block = 0; block < blocks; ++block) {
+                for (int i = 0; i < 256; i += 2) {
+                    input[i] = 0.01f * std::sin(2 * 3.141592653589793 * 16000 * index++ / rate);
+                    input[i + 1] = -input[i];
+                }
+                ProcessCoreAudio(0, nullptr, source.List(), nullptr, destination.List(), nullptr,
+                                 state.get());
+                for (int i = 0; i < 256; i += 2) {
+                    REQUIRE(output[i + 1] == input[i + 1]);
+                    if (block >= blocks / 2) {
+                        dry += input[i] * input[i];
+                        wet += output[i] * output[i];
+                    }
+                }
+            }
+            return 10 * std::log10(wet / dry);
+        };
+        const double a = render(800);
+        selected = true;
+        CHECK(render(1) == Catch::Approx(a).margin(0.35));
+        const double b = render(100);
+        CHECK(b < a);
+        if (rate == 48000) {
+            CHECK(a == Catch::Approx(4.44).margin(0.02));
+            CHECK(b == Catch::Approx(1.13).margin(0.02));
+        }
+        selected = false;
+        CHECK(render(100) == Catch::Approx(a).margin(0.03));
+        selected = true;
+        state->mControl.mFocusBypassed = true;
+        CHECK(render(100) == 0);
+        CHECK(output == input);
+    }
+}
+#endif
+
 TEST_CASE("Core Audio sends stereo DSP output to the selected endpoint", "[coreaudio]")
 {
     auto state = std::make_unique<CoreAudioState>();
@@ -39,6 +94,21 @@ TEST_CASE("Core Audio sends stereo DSP output to the selected endpoint", "[corea
     CHECK_FALSE(state->mBufferError.load());
     CHECK(state->mCallbacks.load() == 1);
     CHECK(output == input);
+}
+
+TEST_CASE("Core Audio checks each block against its own frame budget", "[coreaudio]")
+{
+    auto state = std::make_unique<CoreAudioState>();
+    state->mSampleRate = 44100;
+    state->RecordCallback(441, 10000000);
+    CHECK(state->mDeadlineMisses.load() == 0);
+    state->RecordCallback(220, 5000000);
+    CHECK(state->mDeadlineMisses.load() == 1);
+    CHECK(state->mMaximumNanoseconds.load() == 10000000);
+    state->RecordCallback(441, 10000001);
+    CHECK(state->mDeadlineMisses.load() == 2);
+    CHECK(state->mMaximumNanoseconds.load() == 10000001);
+    CHECK(state->mCallbacks.load() == 3);
 }
 
 TEST_CASE("Mac live probe distinguishes silent, dry and boosted stereo", "[coreaudio]")

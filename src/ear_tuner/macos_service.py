@@ -29,11 +29,13 @@ class MacOSAudioService:
         logger: logging.Logger,
     ):
         self.executable = executable
+        self.bilinear = False if executable.name == "ear_tuner_live" else None
         self.log_path = log_path
         self.logger = logger
         self._process: asyncio.subprocess.Process | None = None
         self._session = ""
         self._output_uid: str | None = None
+        self.output_name: str | None = None
         self._lifecycle_lock = asyncio.Lock()
         self._started_once = False
         self._closing = False
@@ -49,15 +51,49 @@ class MacOSAudioService:
             raise ValueError("Native diagnostics must be an object")
         return cast(dict[str, object], value)
 
+    async def set_bilinear(self, selected: bool) -> bool:
+        async with self._lifecycle_lock:
+            if self.bilinear is None or self._closing:
+                return False
+            process = self._process
+            if process is None or process.returncode is not None:
+                self.bilinear = selected
+                return True
+            if not await self.output_ready() or process.stdin is None:
+                return False
+            previous = self.bilinear
+            self.bilinear = selected
+            try:
+                process.stdin.write(b"B" if selected else b"A")
+                await process.stdin.drain()
+                if await self._confirm_filter():
+                    return True
+            except OSError as error:
+                self.logger.error("Live filter command failed: %s", error)
+            # A late command cannot be allowed to diverge from the confirmed UI.
+            self.bilinear = previous
+            self.logger.error("Could not confirm live filter; restarting audio")
+            await self._stop()
+            return False
+
+    async def _confirm_filter(self) -> bool:
+        for _ in range(5):
+            if await self.output_ready():
+                return True
+            await asyncio.sleep(0.02)
+        return False
+
     async def output_ready(self) -> bool:
         process = self._process
         session = self._session
         if process is None or process.returncode is not None:
+            self.output_name = None
             return False
         try:
             value = await asyncio.to_thread(self._read_diagnostics)
         except (OSError, ValueError, http.client.HTTPException) as error:
             self.logger.debug("Native diagnostics unavailable: %s", error)
+            self.output_name = None
             return False
         output_uid = value.get("output_uid")
         ready = (
@@ -67,10 +103,13 @@ class MacOSAudioService:
             and value.get("session") == session
             and value.get("pid") == process.pid
             and value.get("audio_ready") is True
+            and (self.bilinear is None or value.get("bilinear") is self.bilinear)
             and isinstance(output_uid, str)
             and bool(output_uid)
         )
         self._output_uid = output_uid if ready else None
+        name = value.get("output_name")
+        self.output_name = name if ready and isinstance(name, str) and name else None
         return ready
 
     async def current_output(self) -> str | None:
@@ -109,6 +148,10 @@ class MacOSAudioService:
                 try:
                     process = await asyncio.shield(launch)
                     self._process = process
+                    if self.bilinear:
+                        assert process.stdin is not None
+                        process.stdin.write(b"B")
+                        await process.stdin.drain()
                 except asyncio.CancelledError:
                     self._process = await launch
                     raise
@@ -166,6 +209,7 @@ class MacOSAudioService:
                 return False
         self._process = None
         self._output_uid = None
+        self.output_name = None
         return True
 
 

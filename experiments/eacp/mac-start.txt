@@ -1,0 +1,28 @@
+Ear Tuner for Mac
+Apple silicon, macOS 14.2 or later, stereo headphones
+
+Install
+Quit any running copy. Drag Ear Tuner to Applications, eject the disk image,
+then open Ear Tuner from Applications. No audio driver or Decky install is
+needed. To update, replace the existing app when Finder asks.
+
+Try it
+1. Select your stereo headphones in System Settings > Sound. Start at low volume.
+2. Ear Tuner starts off. Select Voices and Weak, then turn on Enable Ear Tuner.
+   Allow system audio recording if asked. Audio is processed locally.
+3. Play the Listening Sample. Select Change > None to hear the same passage
+   without tuning. Switch back to Voices to compare. To try just one ear,
+   turn on Adjust Ears Separately and set the other ear to None.
+4. Turn off Enable Ear Tuner to stop capture and the sample. Confirm your
+   usual audio still plays. Turn it off before switching to speakers.
+
+Closing the window hides it. Use the equalizer in the menu bar to show
+the controls or choose Quit Ear Tuner. If capture fails, check System
+Settings > Privacy & Security > Screen & System Audio Recording. Allow Ear
+Tuner, quit and reopen it, then enable again.
+
+To remove the app, turn off Launch at login if enabled, quit Ear Tuner
+from the menu bar and move the app to the Trash.
+
+Help and bug reports: https://github.com/collinschupman/ear-tuner/issues
+Include your macOS version and output device, not audio or personal details.

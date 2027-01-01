@@ -21,6 +21,9 @@
 namespace {
 
 std::atomic<bool> gStop{false};
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+std::atomic<bool> gBilinear{false};
+#endif
 static_assert(std::atomic<bool>::is_always_lock_free);
 
 constexpr int kStereoUnavailable = 2;
@@ -34,10 +37,20 @@ void WatchHost()
 {
     // Only the host owns the write end. EOF also covers a force-quit during
     // first-use permission, when SIGTERM still has its default disposition.
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+      char command;
+      while (read(STDIN_FILENO, &command, 1) == 1 && (command == 'A' || command == 'B')) {
+          gBilinear.store(command == 'B');
+      }
+      std::raise(SIGTERM);
+    });
+#else
     dispatch_read(STDIN_FILENO, 1, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0),
                   ^(dispatch_data_t, int) {
                     std::raise(SIGTERM);
                   });
+#endif
 }
 
 void Check(OSStatus status, const char *operation)
@@ -194,6 +207,7 @@ UInt32 ValidateOutput(AudioDeviceID output)
 }
 
 struct Runtime {
+    NSString *mOutputName = nil;
     AudioDeviceID mAggregate = kAudioObjectUnknown;
     AudioObjectID mTap = kAudioObjectUnknown;
     AudioDeviceIOProcID mProc = nullptr;
@@ -271,7 +285,23 @@ void StartAudio(Runtime &runtime, NSString *outputUid)
 {
     const auto output = ResolveDevice(outputUid);
     const auto streamIndex = ValidateOutput(output);
+    // A missing display name must not prevent playback.
+    const AudioObjectPropertyAddress nameAddress{
+        kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    CFStringRef name = nullptr;
+    UInt32 size = sizeof(name);
+    const auto status = AudioObjectGetPropertyData(output, &nameAddress, 0, nullptr, &size, &name);
+    if (status == noErr) {
+        runtime.mOutputName = CFBridgingRelease(name);
+    } else {
+        Runtime::Report(status, "Read output name");
+    }
     runtime.mAudio->mSampleRate = Property<Float64>(output, kAudioDevicePropertyNominalSampleRate);
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+    if (!(runtime.mAudio->mSampleRate > 8000 && runtime.mAudio->mSampleRate <= 768000)) {
+        throw std::runtime_error("Unsupported sample rate for the 4 kHz crossover");
+    }
+#endif
     if (@available(macOS 14.2, *)) {
         auto *tapDescription =
             [[CATapDescription alloc] initExcludingProcesses:@[ @(CurrentProcessObject()) ]
@@ -363,6 +393,9 @@ int Run(int argc, char **argv)
     }
     NSString *outputUid = DefaultOutputUid();
     Runtime runtime;
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+    runtime.mAudio->mBilinear = &gBilinear;
+#endif
     const auto *probe = std::getenv("EAR_TUNER_MACOS_PROBE");
     runtime.mAudio->mProbeEnabled = probe && std::string_view(probe) == "1";
     std::cerr << "Core Audio: configuring output capture\n";
@@ -378,11 +411,18 @@ int Run(int argc, char **argv)
                 @"session" : [NSString stringWithUTF8String:session.c_str()],
                 @"pid" : @(getpid()),
                 @"output_uid" : outputUid,
+                @"output_name" : runtime.mOutputName ?: @"",
                 @"sample_rate" : @(audio.mSampleRate),
                 @"callbacks" : @(audio.mCallbacks.load(std::memory_order_relaxed)),
+                @"maximum_nanoseconds" :
+                    @(audio.mMaximumNanoseconds.load(std::memory_order_relaxed)),
+                @"deadline_misses" : @(audio.mDeadlineMisses.load(std::memory_order_relaxed)),
                 @"audio_ready" : @(audio.mCallbacks.load(std::memory_order_relaxed) > 0 &&
                                    !audio.mBufferError.load(std::memory_order_relaxed))
             } mutableCopy];
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+            diagnostics[@"bilinear"] = @(gBilinear.load());
+#endif
             if (audio.mProbeEnabled) {
                 diagnostics[@"dry_frames"] = @(audio.mDryFrames.load(std::memory_order_relaxed));
                 diagnostics[@"boosted_frames"] =

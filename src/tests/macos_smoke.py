@@ -136,7 +136,19 @@ async def measure(audio: MacOSAudioService, tone: Path, counter: str) -> None:
         raise RuntimeError("Invalid Core Audio sample rate")
     if frames < rate / 4:
         raise RuntimeError(f"Insufficient {counter}: {frames} at {rate} Hz")
-    LOGGER.info("PASS: %d %s at %s Hz", frames, counter, rate)
+    misses = before.get("deadline_misses"), after.get("deadline_misses")
+    maximum = after.get("maximum_nanoseconds")
+    if not all(type(n) is int and n >= 0 for n in (*misses, maximum)):
+        raise RuntimeError("Missing callback timing; rebuild the Mac audio helper")
+    if misses[1] != misses[0]:
+        raise RuntimeError(f"Callback deadline misses during {counter}: {misses}")
+    LOGGER.info(
+        "PASS: %d %s at %s Hz; no new deadline misses, session peak %d ns",
+        frames,
+        counter,
+        rate,
+        maximum,
+    )
 
 
 async def check_audio(

@@ -7,11 +7,58 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
+with patch.object(sys, "path", [str(ROOT), *sys.path]):
+    from experiments.eacp import package
+
 
 class PackagingTests(unittest.TestCase):
+    def test_accepted_zip_staples_and_validates_the_app(self):
+        app = Path("test.app")
+        with (
+            patch.object(
+                subprocess, "check_output", return_value='{"status":"Accepted"}'
+            ),
+            patch.object(subprocess, "run") as run,
+        ):
+            package.notarize(Path("test.zip"), app, "test")
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list],
+            [["xcrun", "stapler", action, app] for action in ("staple", "validate")],
+        )
+
+    def test_mac_distribution_rejects_ad_hoc_signing(self):
+        with (
+            patch.object(package, "MAC", True),
+            patch.dict(
+                os.environ,
+                EAR_TUNER_SIGN_IDENTITY="-",
+                EAR_TUNER_MAC_VERSION="1.0.0",
+                EAR_TUNER_NOTARY_PROFILE="test",
+            ),
+            patch.object(
+                subprocess, "check_output", return_value="0 valid identities found"
+            ),
+            self.assertRaisesRegex(RuntimeError, "Developer ID Application"),
+        ):
+            package.mac_release_settings()
+
+    def test_rejected_notarization_never_staples(self):
+        with (
+            patch.object(
+                subprocess,
+                "check_output",
+                return_value='{"status":"Invalid","id":"submission"}',
+            ),
+            patch.object(subprocess, "run") as run,
+            self.assertRaisesRegex(RuntimeError, "submission: Invalid"),
+        ):
+            package.notarize(Path("test.zip"), Path("test.app"), "test")
+        run.assert_not_called()
+
     def test_release_archive_uses_neutral_ownership_and_preserves_executable_modes(
         self,
     ):

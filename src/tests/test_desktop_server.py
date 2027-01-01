@@ -167,13 +167,21 @@ class DesktopServerTests(unittest.TestCase):
         self._start_server()
         status = json.loads(self._request("GET", "/api/audio-service")[1])
         self.assertTrue(status["onDemand"])
+        self.plugin.output_name = "USB Headphones"
+        self.plugin.audio_state.return_value = "enabled"
+        active = json.loads(self._request("GET", "/api/audio-service")[1])
+        self.assertEqual(active["outputName"], "USB Headphones")
         self.plugin.audio_state.return_value = "waiting_stereo"
         paused = json.loads(self._request("GET", "/api/audio-service")[1])
+        self.assertIsNone(paused["outputName"])
         self.assertTrue(paused["stereoUnavailable"])
         self.assertFalse(paused["running"])
         headers = {"Content-Type": "application/json"}
         self.assertEqual(self._request("POST", "/api/ear-tuner", "{}", headers)[0], 403)
         headers["Origin"] = f"http://{self.host}:{self.port}"
+        self.assertEqual(
+            self._request("POST", "/api/live-filter", "{}", headers)[0], 404
+        )
         self.assertEqual(
             self._request("POST", "/api/audio-service", '{"running": true}', headers)[
                 0
@@ -186,6 +194,28 @@ class DesktopServerTests(unittest.TestCase):
             200,
         )
         self.assertEqual(self.plugin.applied_values, [{"enabled": True}])
+
+    def test_live_filter_requires_same_origin_and_boolean_without_profile_edits(self):
+        self.plugin.on_demand = True
+        self.plugin.audio_state = AsyncMock(return_value="enabled")
+        self.plugin.bilinear = False
+        self.plugin.set_bilinear = AsyncMock(return_value=True)
+        self._start_server()
+        self.assertFalse(
+            json.loads(self._request("GET", "/api/audio-service")[1])["bilinear"]
+        )
+        headers = {"Content-Type": "application/json"}
+        path = "/api/live-filter"
+        self.assertEqual(
+            self._request("POST", path, '{"bilinear":true}', headers)[0], 403
+        )
+        headers["Origin"] = f"http://{self.host}:{self.port}"
+        self.assertEqual(self._request("POST", path, '{"bilinear":1}', headers)[0], 400)
+        self.assertEqual(
+            self._request("POST", path, '{"bilinear":true}', headers)[0], 200
+        )
+        self.plugin.set_bilinear.assert_awaited_once_with(True)
+        self.assertEqual(self.plugin.applied_values, [])
 
     def test_windows_output_is_explicit_and_does_not_offer_stop_audio(self):
         self.plugin.audio_state = AsyncMock(return_value="reconnecting")

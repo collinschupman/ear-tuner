@@ -35,6 +35,8 @@ class BackendControl(Protocol):
 class EarTunerCoordinator:
     """Coordinates persisted settings with routing and backend adapters."""
 
+    _initial_profile: dict[str, int] = {}
+
     def __init__(
         self,
         settings: SettingsStore,
@@ -55,7 +57,9 @@ class EarTunerCoordinator:
     async def get_ear_tuner(self) -> EarTunerSettings:
         stored = self._settings.getSetting("ear_tuner", None)
         if stored is None:
-            stored = self._settings.getSetting(LEGACY_SETTINGS_KEY, {})
+            stored = self._settings.getSetting(
+                LEGACY_SETTINGS_KEY, self._initial_profile
+            )
         return normalize_ear_tuner(stored)
 
     async def _apply_to_backend(self, value: EarTunerSettings) -> bool:

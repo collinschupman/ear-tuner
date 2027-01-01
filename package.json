@@ -31,9 +31,11 @@
   },
   "homepage": "https://github.com/collinschupman/ear-tuner#readme",
   "scripts": {
-    "build:macos": "cmake -S native -B native/build-current -DCMAKE_BUILD_TYPE=Release && cmake --build native/build-current --target ear_tuner_macos && pnpm run typecheck && pnpm run build:web",
+    "build:macos": "cmake -S native -B native/build-current -DCMAKE_OSX_DEPLOYMENT_TARGET=14.2 -DCMAKE_BUILD_TYPE=Release && cmake --build native/build-current --target ear_tuner_macos && pnpm run typecheck && pnpm run build:web",
     "start:macos": "cd src && PYTHONPATH=. python3 -m ear_tuner.macos_desktop",
-    "build:macos:window": "pnpm run build:macos && cmake -S experiments/eacp -B tmp/gui -DEACP_SOURCE=\"$PWD/tmp/eacp\" -DEACP_BUILD_GRAPHICS=ON -DCMAKE_BUILD_TYPE=Release && cmake --build tmp/gui --target desktop --parallel 4",
+    "build:macos:window": "pnpm run build:macos && cmake -S experiments/eacp -B tmp/gui -DEACP_SOURCE=\"$PWD/tmp/eacp\" -DEACP_BUILD_GRAPHICS=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=14.2 -DCMAKE_BUILD_TYPE=Release && cmake --build tmp/gui --target desktop --parallel 4",
+    "package:macos": "pnpm run build:macos:window && python3 experiments/eacp/package.py",
+    "package:macos:distribution": "pnpm run build:macos:window && python3 experiments/eacp/package.py --mac-distribution",
     "start:macos:window": "bash 'experiments/eacp/Ear Tuner.command'",
     "test:macos": "pnpm run build:macos:window && cmake --build native/build-current --target test_coreaudio --parallel 4 && native/build-current/test_coreaudio '[coreaudio]' && PYTHONPATH=src python3 -m unittest tests.test_macos_service && PYTHONPATH=src python3 -m tests.macos_smoke",
     "test:macos:live": "PYTHONPATH=src python3 -m tests.macos_smoke --live",

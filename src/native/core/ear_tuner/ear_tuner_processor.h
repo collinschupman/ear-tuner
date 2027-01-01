@@ -7,6 +7,9 @@
 #include "dsp/stereo_frame.h"
 #include "dsp/wide_dynamic_range_compressor.h"
 #include "ear_tuner/focus_types.h"
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+#include "platform/macos/filter_comparison.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -57,6 +60,13 @@ class EarTunerProcessor {
     }
 
     bool UsesSimd() const noexcept { return mUseSimd; }
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+    void SelectBilinear(bool selected) noexcept
+    {
+        mLeftCompressor.Select(selected);
+        mRightCompressor.Select(selected);
+    }
+#endif
 
     /**
      * Configures per-channel focus processing and output gain.
@@ -181,8 +191,12 @@ class EarTunerProcessor {
     static constexpr float kTransitionSeconds = 0.02f;
     static constexpr float kMaximumOutputGain = 1.5f;
 
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+    using Compressor = FilterComparison;
+#else
     using Compressor = FourBandWideDynamicRangeCompressor<FourBandSplitter<OnePoleLowPass>,
                                                           WideDynamicRangeCompressor>;
+#endif
 
     static void ConfigureFocus(Compressor &compressor, FocusMode mode, uint8_t level,
                                const DspTuning &tuning)

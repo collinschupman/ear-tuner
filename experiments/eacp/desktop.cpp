@@ -32,8 +32,13 @@ struct MenuState {
 struct Desktop {
     const std::string base = "http://127.0.0.1:" + std::to_string(port);
     eacp::Graphics::WebView view;
+#if defined(__APPLE__)
+    static constexpr auto title = "Ear Tuner";
+#else
+    static constexpr auto title = "Ear Tuner - Preview";
+#endif
     eacp::Graphics::Window window{view,
-                                  {.title = "Ear Tuner - Preview",
+                                  {.title = title,
                                    .width = 860,
                                    .height = 700,
                                    .hidesOnClose = true,
@@ -276,8 +281,13 @@ struct Desktop {
 #if defined(__APPLE__)
         if (tray) {
             ready +=
-                " && document.body.innerText.includes('Off. Enabling uses system audio')"
+                " && document.querySelector('details.macSetup')"
+                " && document.querySelector('input[type=checkbox]')?.checked === false"
                 " && !document.body.innerText.toLowerCase().includes('audio service')";
+            if (std::getenv("EAR_TUNER_CHECK_FILTER_TEST")) {
+                ready += " && document.body.innerText.includes('Current')"
+                         " && document.body.innerText.includes('Bilinear')";
+            }
         }
 #endif
 #if defined(__linux__)

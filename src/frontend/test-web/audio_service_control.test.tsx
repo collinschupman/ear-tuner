@@ -16,6 +16,32 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('switches the live crossover without changing power or tuning', async () => {
+  let bilinear = false
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/live-filter')
+      bilinear = JSON.parse(String(init?.body)).bilinear
+    return {
+      ok: true,
+      json: async () => ({ running: true, onDemand: true, bilinear }),
+    }
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  render(<AudioServiceControl>Controls</AudioServiceControl>)
+  await userEvent.click(await screen.findByRole('button', { name: /Bilinear/ }))
+  expect(
+    screen.getByRole('button', { name: /Bilinear/, pressed: true }),
+  ).toBeTruthy()
+  expect(
+    fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST'),
+  ).toEqual([
+    [
+      '/api/live-filter',
+      expect.objectContaining({ body: '{"bilinear":true}' }),
+    ],
+  ])
+})
+
 it('stops and restarts audio while keeping the desktop page open', async () => {
   let running = true
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -31,6 +57,7 @@ it('stops and restarts audio while keeping the desktop page open', async () => {
   )
 
   await user.click(await screen.findByRole('button', { name: 'Stop Audio' }))
+  expect(screen.queryByText('Getting started on Mac')).toBeNull()
   expect(
     await screen.findByRole('button', { name: 'Start Audio' }),
   ).toBeTruthy()
@@ -44,6 +71,21 @@ it('stops and restarts audio while keeping the desktop page open', async () => {
   expect(screen.getByText('Audio settings')).toBeTruthy()
 })
 
+it('offers Mac setup before capture without starting the service', async () => {
+  const fetchMock = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ onDemand: true, running: false }),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<AudioServiceControl>Controls</AudioServiceControl>)
+  await userEvent.click(await screen.findByText('Getting started on Mac'))
+  expect(screen.queryByText('Live crossover')).toBeNull()
+  expect(
+    screen.getByText(/allow system audio recording/).closest('details')?.open,
+  ).toBe(true)
+  expect(fetchMock.mock.calls).toEqual([['/api/audio-service']])
+})
+
 it('updates a replacement Mac window when a pending Enable finishes without focus', async () => {
   vi.useFakeTimers()
   let running = false
@@ -51,7 +93,12 @@ it('updates a replacement Mac window when a pending Enable finishes without focu
     ok: true,
     json: async () =>
       url === '/api/audio-service'
-        ? { onDemand: true, starting: !running, running }
+        ? {
+            onDemand: true,
+            starting: !running,
+            running,
+            outputName: 'USB Headphones',
+          }
         : {
             enabled: running,
             separate_channels: false,
@@ -76,7 +123,9 @@ it('updates a replacement Mac window when a pending Enable finishes without focu
   await act(async () => vi.advanceTimersByTimeAsync(3000))
   expect(toggle.matches(':checked')).toBe(true)
   expect(toggle.hasAttribute('disabled')).toBe(false)
-  expect(screen.getByText(/Processing Mac audio/)).toBeTruthy()
+  expect(
+    screen.getByText(/Processing Mac audio on USB Headphones/),
+  ).toBeTruthy()
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(
     false,
   )
@@ -137,6 +186,38 @@ it('explains a lost stereo output without blocking Mac power or promising a rest
   expect(power.hasAttribute('disabled')).toBe(false)
   expect(screen.getByText(/then enable again/)).toBeTruthy()
   expect(screen.queryByText('Play sample')).toBeNull()
+})
+
+it('replaces stale Mac processing status until the service responds again', async () => {
+  const status = {
+    ok: true,
+    json: async () => ({ onDemand: true, running: true }),
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(status)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue(status),
+  )
+  render(
+    <AudioServiceControl>
+      {(power) => power?.description(true)}
+    </AudioServiceControl>,
+  )
+  await screen.findByText(/Processing Mac audio/)
+  const refresh = () => {
+    window.dispatchEvent(new Event('ear-tuner:settings'))
+  }
+  await act(refresh)
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    'quit and reopen',
+  )
+  expect(screen.queryByText(/Processing Mac audio|Failed to fetch/)).toBeNull()
+  await act(refresh)
+  await screen.findByText(/Processing Mac audio/)
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('reports failed stop requests without claiming audio stopped', async () => {

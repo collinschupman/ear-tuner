@@ -12,12 +12,20 @@ import React from 'react'
 import type { DeckyUiComponents } from '../decky/app'
 
 let updateContextMenu: ((menu: React.ReactNode | null) => void) | undefined
+const EarLabel = React.createContext<string | null>(null)
 
 function PanelSection({ title, children }: PanelSectionProps) {
   return (
-    <section className="deckyPreviewSection">
+    <section
+      className="deckyPreviewSection"
+      aria-label={typeof title === 'string' ? title : undefined}
+    >
       {title && <h2>{title}</h2>}
-      <div className="deckyPreviewSectionContent">{children}</div>
+      <EarLabel.Provider
+        value={title === 'Left ear' || title === 'Right ear' ? title : null}
+      >
+        <div className="deckyPreviewSectionContent">{children}</div>
+      </EarLabel.Provider>
     </section>
   )
 }
@@ -44,8 +52,14 @@ function DialogButton({
   disabled,
   onClick,
 }: DialogButtonProps) {
+  const title = React.useContext(EarLabel)
   return (
     <button
+      aria-label={
+        typeof title === 'string' && typeof children === 'string'
+          ? `${children} · ${title}`
+          : undefined
+      }
       className={`deckyPreviewDialogButton ${className ?? ''}`}
       disabled={disabled}
       onClick={(event) => onClick?.(event.nativeEvent)}
@@ -62,14 +76,21 @@ function ToggleField({
   disabled,
   onChange,
 }: ToggleFieldProps) {
+  const descriptionId = React.useId()
   return (
     <label className={`deckyPreviewToggle ${disabled ? 'disabled' : ''}`}>
       <span className="deckyPreviewItemText">
         <strong>{label}</strong>
-        {description && <small>{description}</small>}
+        {description && (
+          <small id={descriptionId} aria-live="polite">
+            {description}
+          </small>
+        )}
       </span>
       <input
         type="checkbox"
+        aria-label={typeof label === 'string' ? label : undefined}
+        aria-describedby={description ? descriptionId : undefined}
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange?.(event.target.checked)}
@@ -89,6 +110,7 @@ function SliderField({
   disabled,
   onChange,
 }: SliderFieldProps) {
+  const title = React.useContext(EarLabel)
   const labelId = React.useId()
   const progress = ((value - min) / (max - min)) * 100
   const levels = notchLabels?.map((notch) => ({
@@ -97,7 +119,10 @@ function SliderField({
   }))
   return (
     <div className={`deckyPreviewSlider ${disabled ? 'disabled' : ''}`}>
-      <strong id={labelId}>{label}</strong>
+      <strong id={labelId}>
+        {title && <span className="deckyPreviewHidden">{title}: </span>}
+        {label}
+      </strong>
       <input
         type="range"
         aria-labelledby={labelId}
@@ -118,6 +143,11 @@ function SliderField({
               type="button"
               disabled={disabled}
               aria-pressed={level.value === value}
+              aria-label={
+                typeof title === 'string'
+                  ? `${level.label} · ${title}`
+                  : undefined
+              }
               onClick={() => onChange?.(level.value)}
             >
               {level.label}
@@ -156,12 +186,25 @@ function Menu({
   onCancel?: () => void
   children?: React.ReactNode
 }) {
+  const dialog = React.useRef<HTMLDialogElement>(null)
+  React.useLayoutEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    element.showModal()
+    element.querySelector<HTMLButtonElement>('button.selected')?.focus()
+    return () => element.close()
+  }, [])
   return (
-    <div className="deckyPreviewMenu" role="dialog" aria-label={label}>
+    <dialog
+      ref={dialog}
+      className="deckyPreviewMenu"
+      aria-label={label}
+      onCancel={onCancel}
+    >
       <h2>{label}</h2>
       <div>{children}</div>
       <button onClick={onCancel}>{cancelText ?? 'Cancel'}</button>
-    </div>
+    </dialog>
   )
 }
 
@@ -177,10 +220,11 @@ function MenuItem({
   return (
     <button
       className={selected ? 'selected' : ''}
+      aria-pressed={selected}
       onClick={(event) => onClick?.(event.nativeEvent)}
     >
       <span>{children}</span>
-      {selected && <span aria-label="Selected">✓</span>}
+      {selected && <span aria-hidden="true">✓</span>}
     </button>
   )
 }
@@ -245,9 +289,7 @@ export function DeckyPreviewShell({
         <h1>{title}</h1>
       </header>
       <div className="deckyPreviewContent">{children}</div>
-      {contextMenu && (
-        <div className="deckyPreviewMenuScrim">{contextMenu}</div>
-      )}
+      {contextMenu}
     </main>
   )
 }

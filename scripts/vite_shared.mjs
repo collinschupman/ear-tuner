@@ -11,7 +11,11 @@ const packageMetadata = JSON.parse(
 export default {
   plugins: [react()],
   define: {
-    __APP_VERSION__: JSON.stringify(packageMetadata.version),
+    __APP_VERSION__: JSON.stringify(
+      process.platform === 'darwin' && process.env.EAR_TUNER_MAC_VERSION
+        ? process.env.EAR_TUNER_MAC_VERSION
+        : packageMetadata.version,
+    ),
   },
   root: resolve(workspace, 'src/frontend/test-web'),
   resolve: {

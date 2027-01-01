@@ -18,8 +18,17 @@ else:
 
 
 class OfflinePreview:
+    bilinear = (
+        False
+        if (desktop_root() / "native/build-current/ear_tuner_live").is_file()
+        else None
+    )
     requested = False
     on_demand = sys.platform == "darwin"
+
+    async def set_bilinear(self, selected: bool) -> bool:
+        self.bilinear = selected
+        return True
 
     async def restore(self) -> None:
         pass

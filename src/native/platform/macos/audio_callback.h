@@ -14,10 +14,18 @@ struct CoreAudioState {
     static constexpr uint32_t kMaximumFrames = 16384;
     EarTunerControlState mControl;
     EarTunerProcessor mProcessor;
+#ifdef EAR_TUNER_MAC_FILTER_TEST
+    const std::atomic<bool> *mBilinear = nullptr;
+#endif
     double mSampleRate = 48000;
     std::array<float, kMaximumFrames> mLeft{};
     std::array<float, kMaximumFrames> mRight{};
     std::atomic<uint32_t> mCallbacks{0};
+    std::atomic<uint64_t> mMaximumNanoseconds{0};
+    std::atomic<uint32_t> mDeadlineMisses{0};
+
+    void RecordCallback(uint32_t frames, uint64_t elapsedNanoseconds) EAR_TUNER_NONBLOCKING;
+
     // Enabled before device start only for the opt-in live smoke test.
     bool mProbeEnabled = false;
     std::atomic<uint32_t> mDryFrames{0};

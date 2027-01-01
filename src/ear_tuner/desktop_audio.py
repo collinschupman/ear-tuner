@@ -15,6 +15,8 @@ from ear_tuner.application_service import (
 
 
 class DesktopAudioSession(EarTunerCoordinator):
+    _initial_profile = {"left_level": 1, "right_level": 1}
+
     def __init__(
         self,
         settings: SettingsStore,

@@ -112,6 +112,13 @@ async function renderApp(
 }
 
 beforeEach(() => {
+  // jsdom does not yet implement native dialog open/close.
+  HTMLDialogElement.prototype.showModal ??= function () {
+    this.open = true
+  }
+  HTMLDialogElement.prototype.close ??= function () {
+    this.open = false
+  }
   currentSettings = { ...initialSettings }
   settingsLoadFails = false
   settingsLoadStatus = 200
@@ -452,7 +459,7 @@ describe('Ear Tuner frontend', () => {
       screen.getByRole('checkbox', { name: /Adjust Ears Separately/ }),
     )
 
-    await user.click(screen.getAllByRole('button', { name: 'Change' })[1])
+    await user.click(screen.getByRole('button', { name: /Change.*Right ear/ }))
     await user.click(
       await screen.findByRole('button', { name: 'Quiet Sounds' }),
     )
@@ -488,6 +495,36 @@ describe('Ear Tuner frontend', () => {
     await user.click(await screen.findByRole('button', { name: 'None' }))
 
     expect(screen.queryByRole('slider')).toBeNull()
+  })
+
+  it('keeps the sample position through None but stops it on Mac power off', async () => {
+    const { App } = await import('./app')
+    const user = userEvent.setup()
+    render(
+      <DeckyPreviewShell title="Ear Tuner">
+        <App
+          deckyUi={previewDeckyUi}
+          onDemandPower={{
+            busy: false,
+            description: (enabled, bypassed) =>
+              enabled && bypassed ? 'Bypassed' : 'Ready',
+          }}
+        />
+      </DeckyPreviewShell>,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Play' }))
+    mockAudio.currentTime = 4
+    await user.click(screen.getByRole('button', { name: 'Change' }))
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Voices' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'None' }))
+    expect(await screen.findByText('Bypassed')).toBeTruthy()
+    expect(mockAudio.paused).toBe(false)
+    expect(mockAudio.currentTime).toBe(4)
+    await user.click(screen.getByRole('checkbox', { name: 'Enable Ear Tuner' }))
+    await waitFor(() => expect(mockAudio.paused).toBe(true))
+    expect(mockAudio.currentTime).toBe(0)
   })
 
   it('persists independent adjustment levels for both channels', async () => {
@@ -562,9 +599,12 @@ describe('Ear Tuner frontend', () => {
     await user.click(
       screen.getByRole('checkbox', { name: /Adjust Ears Separately/ }),
     )
-    await user.click(screen.getAllByRole('button', { name: 'Strong' })[1])
+    await user.click(screen.getByRole('button', { name: /Strong.*Right ear/ }))
 
-    const sliders = screen.getAllByRole('slider', { name: 'Adjustment level' })
+    const sliders = [
+      screen.getByRole('slider', { name: /Left ear.*Adjustment level/ }),
+      screen.getByRole('slider', { name: /Right ear.*Adjustment level/ }),
+    ]
     expect(
       sliders.map((slider) => slider.getAttribute('aria-valuetext')),
     ).toEqual(['Medium', 'Strong'])
@@ -577,7 +617,7 @@ describe('Ear Tuner frontend', () => {
     })
 
     await user.click(screen.getByRole('checkbox', { name: /Enable Ear Tuner/ }))
-    const weak = screen.getAllByRole('button', { name: 'Weak' })[0]
+    const weak = screen.getByRole('button', { name: /Weak.*Left ear/ })
     expect(weak.hasAttribute('disabled')).toBe(true)
     await user.click(weak)
     expect(sliders[0].getAttribute('aria-valuetext')).toBe('Medium')
@@ -843,7 +883,7 @@ describe('Ear Tuner frontend', () => {
       .spyOn(previewDeckyUi.Navigation, 'NavigateToExternalWeb')
       .mockImplementation(() => undefined)
     const user = userEvent.setup()
-    render(
+    const guide = render(
       <DeckyPreviewShell title="Ear Tuner Guide">
         <DeckyInfoPage deckyUi={previewDeckyUi} onBack={onBack} />
       </DeckyPreviewShell>,
@@ -862,11 +902,27 @@ describe('Ear Tuner frontend', () => {
     await user.click(screen.getByRole('button', { name: 'Suggest an Idea' }))
     expect(navigate).toHaveBeenNthCalledWith(
       1,
-      expect.stringContaining('/issues/new'),
+      'https://github.com/collinschupman/decky-ear-tuner-plugin/issues/new?template=bug_report.yml',
     )
     expect(navigate).toHaveBeenNthCalledWith(
       2,
-      expect.stringContaining('/discussions/new'),
+      'https://github.com/collinschupman/decky-ear-tuner-plugin/discussions/new?category=ideas',
+    )
+
+    guide.rerender(
+      <DeckyPreviewShell title="Ear Tuner Guide">
+        <DeckyInfoPage desktop deckyUi={previewDeckyUi} onBack={onBack} />
+      </DeckyPreviewShell>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Report an Issue' }))
+    await user.click(screen.getByRole('button', { name: 'Suggest an Idea' }))
+    expect(navigate).toHaveBeenNthCalledWith(
+      3,
+      'https://github.com/collinschupman/ear-tuner/issues/new?template=bug_report.yml',
+    )
+    expect(navigate).toHaveBeenNthCalledWith(
+      4,
+      'https://github.com/collinschupman/ear-tuner/issues/new?template=feature_request.yml',
     )
 
     await user.click(screen.getByRole('button', { name: 'Back to Controls' }))
@@ -1096,7 +1152,7 @@ describe('Ear Tuner frontend', () => {
     )
     settingsSaveResult = false
 
-    await user.click(screen.getAllByRole('button', { name: 'Change' })[1])
+    await user.click(screen.getByRole('button', { name: /Change.*Right ear/ }))
     await user.click(
       await screen.findByRole('button', { name: 'Quiet Sounds' }),
     )

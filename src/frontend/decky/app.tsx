@@ -184,9 +184,11 @@ function DeckyGitHubLink({
 export function DeckyInfoPage({
   deckyUi,
   onBack,
+  desktop = false,
 }: {
   deckyUi: DeckyUiComponents
   onBack: () => void
+  desktop?: boolean
 }) {
   const { ButtonItem, Focusable } = deckyUi
   const guidePageRef = React.useRef<HTMLDivElement>(null)
@@ -241,7 +243,7 @@ export function DeckyInfoPage({
       <h3>Quick Start</h3>
       <ol>
         <li>
-          Turn on <strong>Enable Ear Tuner</strong>.
+          Start at low volume. Turn on <strong>Enable Ear Tuner</strong>.
         </li>
         <li>
           Play audio from a game, or start the <strong>Listening Sample</strong>
@@ -264,7 +266,8 @@ export function DeckyInfoPage({
           sounds.
         </li>
         <li>
-          <strong>Voices</strong> brings speech and dialogue forward.
+          <strong>Voices</strong> boosts quieter sounds in the speech range,
+          including music and effects. It does not separate dialogue.
         </li>
         <li>
           <strong>High Frequencies</strong> emphasizes higher-pitched sounds.
@@ -281,23 +284,32 @@ export function DeckyInfoPage({
       <h3>Listening Sample</h3>
       <p>
         <strong>{PLAY_SAMPLE_LABEL}</strong> starts a stereo sample that repeats
-        while you adjust settings. It continues through menus until you select{' '}
-        <strong>{STOP_SAMPLE_LABEL}</strong>.
+        while you adjust settings. Choose <strong>None</strong> to compare
+        without restarting the sample. Select{' '}
+        <strong>{STOP_SAMPLE_LABEL}</strong> to stop playback.
       </p>
 
       <h3>Help & Feedback</h3>
       <DeckyGitHubLink
         deckyUi={deckyUi}
         label="Report an Issue"
-        url={BUG_REPORT_URL}
+        url={
+          desktop
+            ? 'https://github.com/collinschupman/ear-tuner/issues/new?template=bug_report.yml'
+            : BUG_REPORT_URL
+        }
       />
       <DeckyGitHubLink
         deckyUi={deckyUi}
         label="Suggest an Idea"
-        url={FEATURE_REQUEST_URL}
+        url={
+          desktop
+            ? 'https://github.com/collinschupman/ear-tuner/issues/new?template=feature_request.yml'
+            : FEATURE_REQUEST_URL
+        }
       />
       <ButtonItem
-        tooltip="Return to the Ear Tuner plugin."
+        tooltip="Return to the Ear Tuner controls."
         layout="below"
         onClick={onBack}
       >
@@ -553,7 +565,7 @@ function SamplePlayer({
 }
 
 export type OnDemandPower = {
-  description: (enabled: boolean) => string
+  description: (enabled: boolean, bypassed?: boolean) => string
   busy: boolean
   paused?: boolean
   error?: string
@@ -635,6 +647,9 @@ export function App({
     )
   }
   const { enabled, separate_channels: separateChannels } = settings.value
+  const bypassed =
+    settings.value.left_mode === 0 &&
+    (!separateChannels || settings.value.right_mode === 0)
   const canTune = enabled || !!onDemandPower
   const powerBusy =
     !!onDemandPower && (settings.powerPending || onDemandPower.busy)
@@ -664,7 +679,7 @@ export function App({
                 ? enabled
                   ? 'Starting...'
                   : 'Stopping...'
-                : (onDemandPower?.description(enabled) ??
+                : (onDemandPower?.description(enabled, bypassed) ??
                   (enabled ? 'Enabled' : 'Disabled'))
             }
             tooltip="Enable Ear Tuner for the current audio output."
