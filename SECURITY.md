@@ -3,8 +3,12 @@
 ## Supported versions
 
 Security fixes for the shared audio engine and experimental desktop hosts target
-`main`. This repository has no standalone desktop release. For Decky builds, see
-the
+`main`. There is no stable desktop release.
+[Desktop Preview 1](https://github.com/collinschupman/ear-tuner/releases/tag/desktop-preview.1)
+is an experimental prerelease. Fixes on `main` do not update existing downloads.
+Check the release notes for your build before assuming it includes a fix.
+
+For Decky builds, see the
 [plugin security policy](https://github.com/collinschupman/decky-ear-tuner-plugin/blob/main/SECURITY.md).
 
 ## Reporting a vulnerability

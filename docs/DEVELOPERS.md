@@ -32,21 +32,19 @@ dependencies; see the guides below.
 
 ## Platform development
 
-For the optional [EACP desktop windows](../experiments/eacp/README.md),
-including the
-[standalone Linux host](../experiments/eacp/README.md#linux-desktop-with-pipewire),
-use the experiment's pinned checkout and platform-specific build instructions.
+Build the experimental desktop apps from `main`. Complete [setup](#setup), then
+follow the
+[native window setup](../experiments/eacp/README.md#build-from-source) to check
+out EACP and select your platform:
 
-- **Linux:** the [native guide](../native/README.md) covers the PipeWire
-  backend, builds, diagnostics, and tests. Steam Deck integration and releases
-  are maintained in the separate
-  [Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin).
-- **macOS:** the experimental [macOS desktop host](MACOS.md) uses Core Audio.
-- **Windows:** the experimental [Windows desktop host](WINDOWS.md) uses WASAPI
-  and a separately installed VB-CABLE driver.
+- **macOS:** [Core Audio prerequisites and testing](MACOS.md).
+- **Windows:** [WASAPI setup and routing](WINDOWS.md). This unsupported
+  experiment requires VB-CABLE.
+- **Linux:** [PipeWire dependencies and diagnostics](../native/README.md).
 
-Both desktop hosts are source-built previews and require real-device audio
-validation.
+Only the Mac app has had hands-on testing. Automated checks don't verify live
+audio routing. For SteamOS Game Mode, use the separate
+[Decky plugin repository](https://github.com/collinschupman/decky-ear-tuner-plugin).
 
 ## Browser preview
 

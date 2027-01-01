@@ -4,14 +4,32 @@ EACP remains optional. The offline probes do not open an audio device. The
 window launchers below use real platform audio. The regular browser launcher,
 Decky package and shared C++17 DSP do not require EACP.
 
-## Download a test build
+## Build from source
 
-Sign in to GitHub, open a successful
-[EACP experiment run](https://github.com/collinschupman/ear-tuner/actions/workflows/eacp.yml?query=branch%3Afeature%2Farchitecture)
-and download the preview artifact for your OS. Extract the outer ZIP first. The
-inner archive includes Python, the web UI, the EACP window and the native audio
-engine. No source checkout, Node, Python install or build tools are needed.
-Artifacts expire after 14 days. These are test builds, not signed releases.
+Start with Ear Tuner's `main` branch and the
+[developer setup](../../docs/DEVELOPERS.md#setup). Native windows require Git,
+CMake 3.31+ and a C++20 compiler. From the Ear Tuner repository root, check out
+the EACP revision used by [CI](../../.github/workflows/eacp.yml):
+
+```sh
+git clone https://github.com/eyalamirmusic/eacp.git tmp/eacp
+git -C tmp/eacp checkout --detach fcac71bd390552fcd25fcd82cd09afbdf935d81d
+```
+
+Only the dependency uses a detached checkout. Keep Ear Tuner on `main`. The
+first build downloads additional dependencies. Choose your platform:
+
+- [macOS with Core Audio](#native-macos-window-with-core-audio)
+- [Windows with WASAPI](#windows-window-with-wasapi)
+- [Linux with PipeWire](#linux-desktop-with-pipewire)
+
+The [offline probe](#reproduce) is optional. No Actions download is required.
+
+## Testing a packaged build
+
+If you already have a CI artifact, extract the outer ZIP first. These temporary
+builds expire after 14 days. For the published desktop prerelease, follow the
+[release-specific setup guide](../../docs/README.md#desktop-preview-1) instead.
 
 Use stereo headphones at low volume, with other Ear Tuner instances stopped.
 
@@ -39,7 +57,7 @@ and reopening when available, and closing with background operation off. It does
 not capture audio, test drivers or register a login item.
 
 Pull requests to `main` that change desktop or shared code run the desktop and
-headless checks. Only pushes to `feature/architecture` upload previews.
+headless checks without publishing downloads.
 
 ## Closing and recovery
 
@@ -80,16 +98,14 @@ physical headphones. Ear Tuner cannot change that route.
 
 ## Reproduce
 
-From the repository root, use CMake 3.31+, a C++20 compiler and Git. First
-configuration downloads dependencies. On Ubuntu 22.04 install
+For the offline probe, complete the [EACP checkout](#build-from-source) first.
+From the repository root, run the commands below. On Ubuntu 22.04 install
 `libcurl4-openssl-dev` and `g++-12` and set `CC=gcc-12 CXX=g++-12` in the
 environment. The runner's Clang 14 could not compile Miro's aggregate
 construction. The experiment pins five dependencies that otherwise follow moving
 branches.
 
 ```sh
-git clone https://github.com/eyalamirmusic/eacp.git tmp/eacp
-git -C tmp/eacp checkout --detach fcac71bd390552fcd25fcd82cd09afbdf935d81d
 cmake -S experiments/eacp -B tmp/probe -DEACP_SOURCE="$PWD/tmp/eacp" -DCMAKE_BUILD_TYPE=Release
 cmake --build tmp/probe --config Release --parallel 4
 ctest --test-dir tmp/probe -C Release --repeat until-fail:50 -V

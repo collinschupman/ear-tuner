@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         Thanks for sharing an idea. Describe the listening situation or problem it would help with. Do not include recordings or personal information.
+        For Decky-specific ideas, use [Decky Discussions](https://github.com/collinschupman/decky-ear-tuner-plugin/discussions/new?category=ideas).
   - type: textarea
     id: problem
     attributes:

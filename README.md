@@ -1,73 +1,64 @@
 # Ear Tuner
 
 [![CI](https://github.com/collinschupman/ear-tuner/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/collinschupman/ear-tuner/actions/workflows/ci.yml)
-[![Windows desktop](https://github.com/collinschupman/ear-tuner/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/collinschupman/ear-tuner/actions/workflows/windows.yml)
 
-I'm building Ear Tuner to make audio personalization and accessibility open
-source and easy to access across as many platforms as possible. Inspired by
-features like Audio Focus and Call of Duty's Asymmetric Hearing Compensation, I
-couldn't find an open-source PC alternative. Ear Tuner aims to bring together
-efficient, modern DSP and intuitive interfaces across platforms.
+**Ear Tuner is an open-source tool for personalizing headphone audio.** Choose
+what to emphasize and by how much, for both ears together or each ear
+separately. Focus on bass, speech frequencies, treble, or quiet sounds.
 
-Choose a frequency focus and strength for both ears, or adjust each ear
-separately while listening to games or other audio. **Voices** affects the whole
-mix in that frequency range; it does not isolate speech.
+PlayStation's Audio Focus and Call of Duty's Asymmetric Hearing Compensation
+inspired Ear Tuner. The goal is to give players that control across games and
+platforms.
 
-[**Desktop Preview 1**](https://github.com/collinschupman/ear-tuner/releases/tag/desktop-preview.1)
-|
-[**Decky beta 2**](https://github.com/collinschupman/decky-ear-tuner-plugin/releases/tag/v0.1.0-beta.2)
-| [Setup guide](docs/README.md)
+## Try Ear Tuner on Decky
 
-## What is available
+Ear Tuner started as a Decky plugin, tested on **Steam Deck and Steam Machine**.
+The plugin is still in beta and isn't in the Decky Plugin Store yet, so
+[install the plugin manually](https://github.com/collinschupman/decky-ear-tuner-plugin#install-in-decky)
+with Decky Loader.
 
-- **Decky beta 2** is a manual install for testing in Game Mode. The packaged
-  ZIP was tested on a Steam Machine with game audio and per-ear settings; it has
-  not had equivalent testing on a Steam Deck. The
-  [Decky Plugin Store submission](https://github.com/SteamDeckHomebrew/decky-plugin-database/pull/1175)
-  is open and has not been accepted.
-- **Desktop Preview 1** provides experimental macOS, Windows, and Linux builds.
-  All three passed
-  [build and UI checks](https://github.com/collinschupman/ear-tuner/actions/runs/51621916225),
-  but those checks did not play audio. Routing, device changes, and extended
-  playback still need real-device testing.
+With stereo headphones at low volume, open Ear Tuner in Quick Access. If
+dialogue is harder to hear on your left, try this:
 
-| Platform                                                                   | Availability                                                 |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| [Steam Deck or Steam Machine](docs/README.md#steam-deck-and-steam-machine) | Decky beta; manual ZIP install                               |
-| [macOS](docs/README.md#macos)                                              | Experimental preview; Apple silicon, macOS 14.2 or newer     |
-| [Windows](docs/README.md#windows)                                          | Unsupported experiment; x64 with VB-CABLE and manual routing |
-| [Linux](docs/README.md#linux)                                              | Experimental x86-64 AppImage for PipeWire                    |
+1. Turn on **Adjust Ears Separately**.
+2. Set the left ear to **Voices** at **Weak** and the right to **None**.
+3. Toggle processing off and on to compare the same scene.
 
-Use **stereo headphones**, start at low volume, and turn processing off before
-switching to speakers. These are listening preferences, not clinical fittings;
-Ear Tuner does not use an audiogram or calibrated sound levels.
+**Voices** emphasizes speech frequencies across the mix, not just dialogue. Turn
+processing off before switching to speakers. Ear Tuner is for listening
+preferences, not clinical hearing correction.
 
-## Try a setting
+## Desktop roadmap
 
-Play something familiar and start with **Weak**. Try **Voices** for the speech
-frequency range, **Quiet Sounds** for softer sounds, or **Low Frequencies** and
-**High Frequencies** for bass and treble. Switch processing off and on to
-compare. Turn on **Adjust Ears Separately** to choose different settings for
-each side.
+The
+[desktop apps for macOS, Windows, and Linux](https://collinschupman.com/ear-tuner#get)
+are experimental. Only the Mac app has had hands-on testing. None are ready for
+everyday use.
 
-## Source and releases
+Developers are welcome to
+[build from source](docs/DEVELOPERS.md#platform-development), test playback and
+device changes, and [contribute fixes](.github/CONTRIBUTING.md). Check the
+[platform requirements](docs/README.md#desktop-app) first.
 
-The current shared source includes independent-ear fades, non-finite sample
-handling, and SIMD compression enabled by default in newly configured builds on
-supported hardware. **These changes are not in Desktop Preview 1 or Decky
-beta 2.** The Decky submission remains pinned to the older backend.
+[Get help or share feedback](docs/README.md#help-and-feedback)
 
-The four-band C++ engine splits each channel into frequency bands and applies
-level-dependent gain. It is not speech detection or source separation. See the
-[native DSP guide](native/README.md) for implementation and build details. The
-[experimental DSP branch](https://github.com/collinschupman/ear-tuner/tree/feature/dsp-v2)
-is separate from the merged engine and current releases.
+## Inside the audio engine
 
-## Development
+This repository contains the shared C++ engine and desktop apps. The
+[Decky repository](https://github.com/collinschupman/decky-ear-tuner-plugin)
+handles plugin integration, packaging, and releases.
+
+The engine adjusts gain independently in four frequency bands per ear. Unlike a
+fixed EQ, it applies less gain as sounds get louder.
+
+The [engineering notes](https://collinschupman.com/ear-tuner/engineering) cover
+independent per-ear fades and SIMD compression. Both are in the shared source,
+but neither is in the Decky plugin download or Desktop Preview 1.
+
+[![Windows desktop build checks](https://github.com/collinschupman/ear-tuner/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/collinschupman/ear-tuner/actions/workflows/windows.yml)
 
 - [Developer guide](docs/DEVELOPERS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Native backend and DSP](native/README.md)
-- [Contributing](.github/CONTRIBUTING.md)
 
 Licensed under the [BSD 3-Clause License](LICENSE).

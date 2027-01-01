@@ -2,30 +2,28 @@
 
 ## For users
 
-Connect **stereo headphones** and start at low volume. Choose one version below.
-You don't need a development environment or GitHub's source archive.
+Ear Tuner started as a Decky plugin. Connect **stereo headphones** and start at
+low volume. No development environment or source checkout is needed for Decky.
 
 ### Steam Deck and Steam Machine
 
-The
-[Decky plugin beta](https://github.com/collinschupman/decky-ear-tuner-plugin) is
-for testing in Game Mode. Its packaged ZIP was tested on a Steam Machine; the
-same ZIP has not had equivalent testing on a Steam Deck. The
-[store submission](https://github.com/SteamDeckHomebrew/decky-plugin-database/pull/1175)
-hasn't been approved yet.
-
-With Decky Loader installed, download `ear-tuner.zip` from
-[beta 2](https://github.com/collinschupman/decky-ear-tuner-plugin/releases/tag/v0.1.0-beta.2)
-and leave it zipped. In **Decky Settings > General**, enable **Developer mode**,
-then choose **Developer > Install Plugin from ZIP File**. Open Ear Tuner in
+The plugin is still in beta. Follow the
+[Decky installation steps](https://github.com/collinschupman/decky-ear-tuner-plugin#install-in-decky)
+to install the ZIP manually with Decky Loader. In Game Mode, open Ear Tuner from
 Quick Access. Keep your headphones selected in SteamOS, not `ear-tuner`.
 
-### Desktop Preview 1
+### Desktop app
+
+The desktop apps for macOS, Windows, and Linux are experimental and aren't ready
+for everyday use. Only the Mac app has had hands-on desktop testing. Developers
+are welcome to [build and test the apps](DEVELOPERS.md#platform-development).
+
+#### Desktop Preview 1
 
 These experimental standalone builds passed
 [build and UI checks](https://github.com/collinschupman/ear-tuner/actions/runs/51621916225)
-on all three platforms. Live audio routing and playback still need real-device
-testing. They predate the latest shared audio-engine changes. The
+on all three platforms. Those checks did not test audio playback. These builds
+predate the latest shared audio-engine changes. The
 [release notes](https://github.com/collinschupman/ear-tuner/releases/tag/desktop-preview.1)
 include SHA-256 checksums. Download only the archive for your platform.
 
@@ -34,12 +32,19 @@ include SHA-256 checksums. Download only the archive for your platform.
 [Download for Apple silicon](https://github.com/collinschupman/ear-tuner/releases/download/desktop-preview.1/Ear-Tuner-macOS.zip)
 on macOS 14.2 or later. Choose your headphones in Sound settings. Extract the
 ZIP in Finder and open **Ear Tuner.app**. Allow system audio capture if
-prompted. The app is ad-hoc signed, not notarized. Gatekeeper may block it.
+prompted. The app is ad-hoc signed, not notarized. If Gatekeeper blocks it,
+leave your security settings in place and skip this build.
+
+Preview 1 starts the audio service at launch. **Enable Ear Tuner** switches
+processing on and off. **Stop Audio** releases capture; **Start Audio** starts
+the service again. If startup fails, check your stereo output and the app's
+permission under **System Settings > Privacy & Security > Screen & System Audio
+Recording** before reopening it.
 
 #### Windows
 
 The
-[Windows x64 preview](https://github.com/collinschupman/ear-tuner/releases/download/desktop-preview.1/Ear-Tuner-Windows-x64.zip)
+[Windows x64 app](https://github.com/collinschupman/ear-tuner/releases/download/desktop-preview.1/Ear-Tuner-Windows-x64.zip)
 is unsigned and is not currently supported. It requires WebView2, the Visual C++
 x64 runtime, and [VB-CABLE](https://vb-audio.com/Cable/).
 
@@ -55,7 +60,7 @@ x64 runtime, and [VB-CABLE](https://vb-audio.com/Cable/).
 #### Linux
 
 The
-[Linux x86-64 preview](https://github.com/collinschupman/ear-tuner/releases/download/desktop-preview.1/Ear-Tuner-Linux-x86_64.tar.gz)
+[Linux x86-64 app](https://github.com/collinschupman/ear-tuner/releases/download/desktop-preview.1/Ear-Tuner-Linux-x86_64.tar.gz)
 targets Ubuntu 24.04 or equivalent. It needs PipeWire, WirePlumber, `pactl`,
 `pw-cli`, WebKitGTK 4.1, and X11 or XWayland. Extract the archive and run the
 AppImage. Without FUSE, use `--appimage-extract-and-run`. Don't run this app
@@ -63,25 +68,38 @@ alongside the Decky plugin.
 
 ### Check your sound
 
-Play a familiar passage or use **Listening Sample**. Start with **Weak**, then
-switch processing off and on to compare.
+Desktop Preview 1 starts a new profile on **Voices / Medium**. Lower your
+headphone volume before enabling processing, then select **Weak**. Play a
+familiar passage or use **Listening Sample**. Switch processing off and on to
+compare. To check one side, turn on **Adjust Ears Separately**, leave one ear on
+**None** and change the other. Turn processing off before changing outputs.
 
 If you lose sound, select your headphones in the system and game audio settings
 first. On Windows, check that playback is no longer going to **CABLE Input**.
 Stop the app or disable the plugin and confirm normal playback before trying
 again. Turn processing off before switching to speakers.
 
-For help,
-[report a desktop issue](https://github.com/collinschupman/ear-tuner/issues/new?template=bug_report.yml)
-or
-[ask about Decky](https://github.com/collinschupman/decky-ear-tuner-plugin/discussions).
-Include the version, platform, headphones, settings, and what you heard. Please
-leave out recordings and personal information.
+### Help and feedback
+
+- **Decky:**
+  [Ask a question](https://github.com/collinschupman/decky-ear-tuner-plugin/discussions/new?category=q-a),
+  [report a problem](https://github.com/collinschupman/decky-ear-tuner-plugin/issues/new?template=bug_report.yml),
+  or
+  [suggest an idea](https://github.com/collinschupman/decky-ear-tuner-plugin/discussions/new?category=ideas).
+- **Desktop:**
+  [Report a problem](https://github.com/collinschupman/ear-tuner/issues/new?template=bug_report.yml)
+  or
+  [suggest an idea](https://github.com/collinschupman/ear-tuner/issues/new?template=feature_request.yml).
+  Use these links instead of the guide in Desktop Preview 1, which points to
+  Decky.
+
+Include the version, platform, headphones, settings, and what you heard. Leave
+out recordings and personal information.
 
 ## For contributors
 
-- [Developer guide](DEVELOPERS.md): browser preview, project map, and Steam Deck
-  setup.
+- [Developer guide](DEVELOPERS.md): source setup, desktop builds, and browser
+  preview.
 - [Contributing guide](../.github/CONTRIBUTING.md): branches, pull requests, and
   required checks.
 - [Architecture](ARCHITECTURE.md): module boundaries and runtime flow.
