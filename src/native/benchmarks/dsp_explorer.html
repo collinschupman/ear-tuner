@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Ear Tuner · Four bands</title>
+    <link rel="icon" href="data:," />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #151614;
+        color: #faf9ef;
+        font:
+          16px/1.45 system-ui,
+          sans-serif;
+        --yellow: #ffda36;
+        --blue: #84ddd1;
+        accent-color: var(--yellow);
+        color-scheme: dark;
+      }
+      main {
+        width: min(740px, 94%);
+        margin: 6vh auto;
+        border-top: 5px solid var(--yellow);
+        padding: 22px clamp(8px, 3vw, 28px);
+        background: #20211f;
+      }
+      h1 {
+        margin: 0;
+        font-size: 26px;
+        letter-spacing: -1px;
+      }
+      header,
+      .settings,
+      .profile {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      header,
+      .settings {
+        justify-content: space-between;
+      }
+      header {
+        margin-bottom: 22px;
+      }
+      label {
+        cursor: pointer;
+      }
+      select {
+        background: #30312f;
+        color: inherit;
+        border: 1px solid #73736c;
+        padding: 8px;
+        font: inherit;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .profile {
+        flex: 1;
+        gap: 6px;
+      }
+      .profile select:first-of-type {
+        flex: 1;
+      }
+      strong {
+        min-width: 48px;
+        color: var(--yellow);
+      }
+      #right strong {
+        color: var(--blue);
+      }
+      main:not(.split) #right,
+      main:not(.split) strong,
+      main:not(.split) #rightPlot {
+        display: none;
+      }
+      main.split .settings {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .split strong {
+        width: 100%;
+      }
+      .split select {
+        font-size: 14px;
+      }
+      figure {
+        margin: 24px 0 14px;
+        border-block: 1px solid #464740;
+        padding: 18px 0;
+      }
+      figcaption,
+      p {
+        color: #cbccc4;
+        text-align: center;
+        margin: 0;
+        font-size: 14px;
+      }
+      #legend {
+        display: flex;
+        justify-content: center;
+        gap: 16px;
+        margin: 8px 0;
+        font-size: clamp(12px, 2vw, 15px);
+      }
+      #comparison {
+        display: flex;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      #comparison select {
+        font-size: 14px;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        color: #cbccc4;
+        font-size: 14px;
+        margin-bottom: 10px;
+      }
+      .split svg {
+        max-height: 215px;
+      }
+      .bypassed .band {
+        display: none;
+      }
+      svg:not(.bypassed) .dry {
+        display: none;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .band {
+          transition: transform 0.18s ease-out;
+        }
+      }
+      @media (max-width: 500px) {
+        svg {
+          font-size: 19px;
+        }
+      }
+      @media (max-width: 680px) {
+        main {
+          margin: 12px auto;
+        }
+        .settings,
+        main.split .settings {
+          display: grid;
+          grid-template-columns: 1fr;
+        }
+        .profile select {
+          font-size: 14px;
+        }
+        .split strong {
+          width: auto;
+          min-width: 38px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Ear Tuner</h1>
+        <label
+          ><input type="checkbox" id="split" /> Adjust Ears Separately</label
+        >
+      </header>
+      <div class="settings">
+        <div class="profile" id="left">
+          <strong>Left</strong>
+          <select aria-label="Focus mode">
+            <option>None</option>
+            <option>Low Frequencies</option>
+            <option selected>Voices</option>
+            <option>High Frequencies</option>
+            <option>Quiet Sounds</option>
+          </select>
+          <select aria-label="Strength">
+            <option>Weak</option>
+            <option selected>Medium</option>
+            <option>Strong</option>
+          </select>
+        </div>
+      </div>
+      <figure>
+        <figcaption>
+          <div id="comparison">
+            <select id="design" aria-label="Crossover design">
+              <option value="current">Current one-pole</option>
+              <option value="bilinear">Bilinear one-pole</option>
+              <option value="parallel">Parallel bilinear</option>
+              <option value="lr4">Linkwitz–Riley 4</option>
+            </select>
+            <select id="view" aria-label="Plot">
+              <option value="bands">Four bands</option>
+              <option value="gain">Combined gain</option>
+              <option value="phase">Combined phase</option>
+            </select>
+          </div>
+          <span id="caption"></span>
+        </figcaption>
+        <div id="legend"></div>
+        <div id="leftPlot"><strong>Left</strong></div>
+        <div id="rightPlot"><strong>Right</strong></div>
+      </figure>
+      <p id="explanation"></p>
+    </main>
+    <script>
+      const { presets, designs } = PRESET_DATA
+      const design = document.querySelector('#design')
+      const view = document.querySelector('#view')
+      const main = document.querySelector('main')
+      const split = document.querySelector('#split')
+      const left = document.querySelector('#left')
+      const right = left.cloneNode(true)
+      right.id = 'right'
+      right.querySelector('strong').textContent = 'Right'
+      left.after(right)
+      const labels = ['Low', 'Low mid', 'High mid', 'High']
+      const colors = ['#ff9966', '#ffda36', '#84ddd1', '#b6a1ff']
+      document.querySelector('#legend').innerHTML = labels
+        .map((name, i) => `<b style="color:${colors[i]}">● ${name}</b>`)
+        .join('')
+      function makePlot(ear, preset, bypass) {
+        const kind = view.value
+        const phase = kind === 'phase'
+        const largePhase = phase && design.value === 'lr4'
+        const top = largePhase ? 120 : phase ? 60 : 12
+        const bottom = largePhase
+          ? -1080
+          : phase
+            ? -60
+            : kind === 'gain'
+              ? -3
+              : -36
+        const ticks = largePhase
+          ? [0, -240, -480, -720, -960]
+          : phase
+            ? [60, 30, 0, -30, -60]
+            : kind === 'gain'
+              ? [12, 9, 6, 3, 0, -3]
+              : [10, 0, -10, -20, -30]
+        const curves = designs[design.value][kind]
+        const clip = ear + 'Clip'
+        const y = (value) => 10 + (240 * (top - value)) / (top - bottom)
+        const pathFor = (values) =>
+          'M' +
+          values
+            .map(
+              (value, j) =>
+                `${40 + (590 * j) / (values.length - 1)},${y(value)}`,
+            )
+            .join(' ')
+        let svg = `<svg role="img" viewBox="0 0 660 280">
+          <clipPath id="${clip}"><rect x="40" y="10" width="590" height="240"/></clipPath>`
+        for (const db of ticks) {
+          svg += `<text x="31" y="${y(db) + 5}" fill="currentColor" text-anchor="end">${db}</text>
+            <path d="M40 ${y(db)} H630" stroke="${db === 0 ? '#a5a69d' : '#40423d'}"/>`
+        }
+        for (const hz of [20, 100, 250, 1000, 4000, 20000]) {
+          const x = 40 + (590 * Math.log10(hz / 20)) / 3
+          svg += `<text x="${x}" y="272" fill="currentColor" text-anchor="middle">${hz >= 1000 ? hz / 1000 + 'k' : hz}</text>
+            <path d="M${x} 10 V250" stroke="#545650" stroke-dasharray="3 5"/>`
+        }
+        svg += `<g clip-path="url(#${clip})">`
+        if (kind === 'bands')
+          curves.forEach((band, i) => {
+            const path = pathFor(band)
+            svg += `<g class="band" color="${colors[i]}">
+            <path d="${path} V320 H40 Z" fill="currentColor" opacity=".09"/>
+            <path d="${path}" stroke="currentColor" stroke-width="3" fill="none"/></g>`
+          })
+        else if (!bypass) {
+          svg += `<path d="${pathFor(curves[preset])}" stroke="#ffda36" stroke-width="3" fill="none"/>`
+          if (design.value !== 'current')
+            svg += `<path d="${pathFor(designs.current[kind][preset])}" stroke="white" stroke-dasharray="5 6" stroke-width="1.5" fill="none"/>`
+        }
+        const panel = document.querySelector('#' + ear + 'Plot')
+        panel.querySelector('svg')?.remove()
+        panel.insertAdjacentHTML(
+          'beforeend',
+          svg +
+            `<path class="dry" d="M40 ${y(0)} H630" stroke="white" stroke-width="3"/></g></svg>`,
+        )
+      }
+      function update(event) {
+        main.classList.toggle('split', split.checked)
+        const bands = view.value === 'bands'
+        document.querySelector('#legend').style.display = bands
+          ? 'flex'
+          : 'none'
+        document.querySelector('#caption').textContent =
+          `Quiet sounds · ${view.value === 'phase' ? 'unwrapped degrees' : 'dB'} vs Hz` +
+          (!bands && design.value !== 'current' ? ' · dashed: current' : '')
+        const bypass = []
+        for (const profile of split.checked ? [left, right] : [left]) {
+          const [mode, strength] = profile.querySelectorAll('select')
+          const prefix = split.checked ? profile.id + ' ' : ''
+          mode.setAttribute('aria-label', prefix + 'Focus mode')
+          strength.setAttribute('aria-label', prefix + 'Strength')
+          strength.disabled = mode.selectedIndex === 0
+          if (strength.disabled) bypass.push(profile)
+          const preset = mode.selectedIndex * 3 + strength.selectedIndex
+          const values = presets[preset]
+          if (!bands || !event || [design, view, split].includes(event.target))
+            makePlot(profile.id, preset, strength.disabled)
+          const plot = document.querySelector('#' + profile.id + 'Plot svg')
+          plot.classList.toggle('bypassed', strength.disabled)
+          plot.setAttribute(
+            'aria-label',
+            prefix +
+              (strength.disabled
+                ? 'Bypass'
+                : !bands
+                  ? `${design.selectedOptions[0].text} ${view.value} for ${mode.value}, ${strength.value}`
+                  : labels
+                      .map((name, i) => `${name} boost ${values[i]} dB`)
+                      .join(', ')),
+          )
+          plot.querySelectorAll('.band').forEach((band, i) => {
+            band.style.transform = `translateY(${-5 * values[i]}px)`
+          })
+        }
+        document.querySelector('#explanation').textContent = bypass.length
+          ? split.checked && bypass.length === 1
+            ? `${bypass[0].querySelector('strong').textContent} ear bypassed.`
+            : 'Bypassed. No tuning is applied.'
+          : view.value === 'phase'
+            ? 'Phase shows how far each frequency shifts relative to the original signal.'
+            : 'The filters overlap. As a band gets louder, its compressor reduces the boost.'
+      }
+      main.addEventListener('change', update)
+      update()
+    </script>
+  </body>
+</html>

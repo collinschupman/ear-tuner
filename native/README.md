@@ -36,6 +36,9 @@ approximately 5 ms attack and 100 ms release. Mode and strength select the
 maximum low-level gain in each band; louder signals receive progressively less
 gain above the shared compression knee.
 
+See [Voices under a bass burst](../docs/VOICES.md) for measured frequency
+response, cross-band interaction, and recovery in the scalar processor.
+
 Build and test:
 
 ```bash
