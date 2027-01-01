@@ -94,14 +94,13 @@ cmake --build tmp/live --target ear_tuner_macos
 python3 experiments/eacp/package.py --mac-filter-test
 ```
 
-Quit other Ear Tuner instances and open `tmp/live-test/Ear Tuner.app`.
-Start at low volume, play any Mac audio and enable Ear Tuner. Choose a
-non-None focus and switch between **Current** and **Bilinear**. Both
-scalar compressor paths stay warm and crossfade over 20 ms before the
-shared limiter. Settings are identical, not loudness matched. Nothing
-records or saves the audio. Turn off Ear Tuner to stop monitoring.
-The test uses a separate tuning profile and starts with Current on each
-launch. The normal helper has no filter switch.
+Quit other Ear Tuner instances and open `tmp/live-test/Ear Tuner.app`. Start at
+low volume, play any Mac audio and enable Ear Tuner. Choose a non-None focus and
+switch between **Current** and **Bilinear**. Both scalar compressor paths stay
+warm and crossfade over 20 ms before the shared limiter. Settings are identical,
+not loudness matched. Nothing records or saves the audio. Turn off Ear Tuner to
+stop monitoring. The test uses a separate tuning profile and starts with Current
+on each launch. The normal helper has no filter switch.
 
 ### Prepare a signed Mac distribution
 
