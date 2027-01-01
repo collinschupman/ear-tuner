@@ -306,6 +306,41 @@ still active and we observed it return to zero before the next utterance or
 stream end. These measure control decisions, not audible gain changes or
 processing latency.
 
+### How much of the first syllable does the gate cover?
+
+The continuous lab now writes `dialogue-onsets-{split}.csv`, one row per
+utterance. The first 200 ms from the first active clean hop is a proxy, not a
+phonetic alignment: quiet consonants can precede the energy threshold. Coverage
+is the fraction of active hops in `[0, 200 ms)` with positive applied control,
+averaged equally over utterances, including misses and pre-open gates. Partial
+release counts as coverage, not necessarily audible benefit.
+
+- **Pre-open:** control is already positive at the start of the first active
+  hop. Earlier scores caused it; don't count it as a zero-latency detection.
+- **Closed at onset:** time to first covered active hop in the same utterance,
+  including elapsed gaps. No such hop is a miss. The printed `within_100ms` and
+  `within_200ms` counts use inclusive deadlines; divide by `closed` including
+  misses. P50 and P90 pool only closed-start detections, not reader medians.
+
+**Offline check:** the native gate test with a synthetic tone and hand-set
+voice-band weights measured 80 ms (four completed hops) and 60% coverage (six of
+ten hops). This checks timing, not trained-model performance. The local DSP
+checkout had a probe and lab environment but neither `dev-clean.tar.gz` nor
+`continuous-model.json`. The prior 210 ms reader median and 5/131 misses cannot
+recover early coverage or pre-open counts; no new corpus estimates are
+available.
+
+With the lab environment active and `probe` set as below, run the timing tests
+without recordings. To rescore the frozen evaluation, supply the two existing
+files matching the hashes below (no training or downloads):
+
+```bash
+tools=src/native/benchmarks
+EAR_TUNER_LAB="$probe" python "$tools/test_lab.py" -v
+python "$tools/dialogue_lab.py" "$probe" "$corpus" native/build-current/onsets \
+  --model "$model" --split test
+```
+
 ### Did speech get clearer?
 
 We compared each ear against time-aligned clean narration using

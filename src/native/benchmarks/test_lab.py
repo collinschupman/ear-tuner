@@ -81,6 +81,11 @@ class OfflineLabTests(unittest.TestCase):
         weights[1] = weights[1 + speech_lab.INPUTS] = 1
         weights[-1] = -0.1
         result = dialogue_lab.process(PROBE, x, weights)
+        event = dialogue_lab.control_onset(
+            dialogue_lab.labels_for(x[:, 0]) == 1, result.amount
+        )
+        self.assertEqual(event["latency_ms"], 80)
+        self.assertEqual(event["first_200ms_active_coverage"], 0.6)
         np.testing.assert_array_equal(result.amount[:4], 0)
         np.testing.assert_array_equal(result.amount[4:60], 1)
         np.testing.assert_allclose(result.adaptive[: 4 * hop], x[: 4 * hop], atol=1e-7)
@@ -94,6 +99,37 @@ class OfflineLabTests(unittest.TestCase):
             result.amount[last + 12 : last + 21], np.linspace(1, 0, 9)
         )
         self.assertEqual(result.amount[-1], 0)
+
+    def test_onset_times_elapsed_hops_but_only_credits_active_speech(self):
+        active = np.zeros(13, dtype=bool)
+        active[[2, 4, 12]] = True
+        amount = np.zeros(13)
+        amount[[0, 3, 12]] = 1
+        event = dialogue_lab.control_onset(active, amount)
+        self.assertEqual(event["latency_ms"], 200)
+        self.assertEqual(event["first_200ms_active_coverage"], 0)
+        summary = dialogue_lab.onset_summary([event])
+        self.assertEqual(summary["within_100ms"], 0)
+        self.assertEqual(summary["within_200ms"], 1)
+
+    def test_onset_separates_release_at_onset_and_misses_from_latency(self):
+        active = np.array([False, True, True])
+        pre_open = dialogue_lab.control_onset(active, np.array([0.25, 0.125, 0]))
+        missed = dialogue_lab.control_onset(active, np.zeros(3))
+        self.assertEqual(pre_open["status"], "pre_open")
+        self.assertEqual(missed["status"], "miss")
+        self.assertIsNone(pre_open["latency_ms"])
+        self.assertIsNone(missed["latency_ms"])
+        summary = dialogue_lab.onset_summary([pre_open, missed])
+        self.assertIsNone(summary["p50_ms"])
+        self.assertIsNone(summary["p90_ms"])
+        self.assertEqual(summary["first_200ms_active_coverage"], 0.25)
+        hit = dialogue_lab.control_onset(active, np.array([0, 0, 1]))
+        summary = dialogue_lab.onset_summary([pre_open, missed, hit])
+        self.assertEqual(summary["closed"], 2)
+        self.assertEqual(summary["misses"], 1)
+        self.assertEqual(summary["within_100ms"], 1)
+        self.assertEqual(summary["p50_ms"], 20)
 
     def test_dialogue_rejects_mismatched_model_and_partial_hops(self):
         weights = np.zeros(speech_lab.PARAMETERS)

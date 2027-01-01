@@ -19,6 +19,8 @@ from threadpoolctl import threadpool_limits
 LIBRISPEECH_SHA256 = "76f87d090650617fca0cac8f88b9416e0ebf80350acb97b343a85fa903728ab3"
 RATE = speech.RATE
 HOP = RATE // speech.HOPS
+HOP_MS = 1000 // speech.HOPS
+ONSET_MS = 200
 BEDS = ("music", "effects", "combined")
 TRAIN_SPEAKERS = "652 777 7850 7976 8297 84 8842".split()
 FRAME_BUDGET = 0.01
@@ -216,6 +218,41 @@ def switches(state: np.ndarray) -> int:
     return int(np.count_nonzero(state & ~np.r_[False, state[:-1]]))
 
 
+def control_onset(active: np.ndarray, amount: np.ndarray) -> dict:
+    """Both arrays are sliced to one utterance, with continuous gate history."""
+    frames = np.flatnonzero(active)
+    if not frames.size:
+        raise ValueError("utterance has no active reference frames")
+    offsets = (frames - frames[0]) * HOP_MS
+    covered = amount[frames] > 0
+    early = covered[offsets < ONSET_MS]
+    # Amount at hop start uses only earlier scores, even for a release tail.
+    pre_open = bool(covered[0])
+    return dict(
+        status="pre_open" if pre_open else "detected" if covered.any() else "miss",
+        latency_ms=int(offsets[covered][0]) if not pre_open and covered.any() else None,
+        first_200ms_active_coverage=float(early.mean()),
+    )
+
+
+def onset_summary(events: list[dict]) -> dict:
+    closed = [e for e in events if e["status"] != "pre_open"]
+    delays = [e["latency_ms"] for e in closed if e["latency_ms"] is not None]
+    return dict(
+        phrases=len(events),
+        pre_open=len(events) - len(closed),
+        closed=len(closed),
+        misses=len(closed) - len(delays),
+        within_100ms=sum(d <= 100 for d in delays),
+        within_200ms=sum(d <= ONSET_MS for d in delays),
+        p50_ms=float(np.median(delays)) if delays else None,
+        p90_ms=float(np.percentile(delays, 90)) if delays else None,
+        first_200ms_active_coverage=float(
+            np.mean([e["first_200ms_active_coverage"] for e in events])
+        ),
+    )
+
+
 def streams(
     probe: Path, clips: dict[str, np.ndarray], ids: list[str], first: int
 ) -> speech.Examples:
@@ -261,7 +298,7 @@ def measure(
     seed: int,
     bed: str,
     snr: int,
-) -> dict:
+) -> tuple[dict, list[dict]]:
     rng = np.random.default_rng(seed)
     clean, spans = narration(clips, speaker, rng)
     labels = labels_for(clean)
@@ -269,7 +306,16 @@ def measure(
     mixed, negative = mix(clean, soundtrack(rng, len(clean), bed), snr)
     result = process(probe, mixed, weights)
     background = process(probe, negative, weights)
-    row = dict(speaker=speaker, seed=seed, bed=bed, snr_db=snr, phrases=len(spans))
+    scene = dict(speaker=speaker, seed=seed, bed=bed, snr_db=snr)
+    onsets = [
+        dict(
+            **scene,
+            phrase=phrase,
+            **control_onset(active[span], result.amount[span]),
+        )
+        for phrase, span in enumerate(spans, 1)
+    ]
+    row = dict(**scene, phrases=len(spans))
     rows = np.stack([result.rows, background.rows])
     reference = speech.score(rows, weights)
     error = np.max(np.abs(reference - rows[..., -1]))
@@ -333,7 +379,7 @@ def measure(
             row[f"{name}_{metric}"] = float(score)
     for name, audio in (("fixed", background.fixed), ("adaptive", background.adaptive)):
         row[f"{name}_bed_db"] = 20 * np.log10(rms(audio) / rms(negative))
-    return row
+    return row, onsets
 
 
 def paired(rows: list[dict]) -> list[dict]:
@@ -397,7 +443,7 @@ def main() -> None:
         )
         # pystoi uses the legacy NumPy RNG for epsilon-scale ESTOI normalization noise.
         np.random.seed(first)
-        rows = [
+        results = [
             measure(
                 args.probe,
                 weights,
@@ -410,7 +456,11 @@ def main() -> None:
             )
             for i, speaker in enumerate(ids)
         ]
+    rows = [row for row, _ in results]
+    onsets = [event for _, events in results for event in events]
     save(args.out / f"dialogue-{args.split}.csv", rows)
+    save(args.out / f"dialogue-onsets-{args.split}.csv", onsets)
+    print("control onsets", onset_summary(onsets))
     if args.split == "test":
         save(args.out / "dialogue-paired.csv", paired(rows))
     for category in (*BEDS, "all"):
