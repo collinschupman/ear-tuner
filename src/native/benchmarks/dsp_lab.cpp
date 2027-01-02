@@ -242,9 +242,10 @@ Timing Spatial(size_t rate, size_t block, float link, float bound)
     return timing;
 }
 
-SpeechFeatures::Weights ReadWeights()
+template <typename Weights = SpeechFeatures::Weights>
+Weights ReadWeights()
 {
-    SpeechFeatures::Weights weights;
+    Weights weights;
     if (!Read(&weights, 1)) {
         throw std::runtime_error("missing speech weights");
     }
@@ -272,6 +273,65 @@ Timing Speech()
     return timing;
 }
 
+template <typename Detector, bool Lite, size_t Hits, size_t Window>
+struct DetectorStream {
+    Detector detector;
+    VoiceControl<Hits, Window> control;
+    std::array<float, Lite ? 0 : SpeechFeatures::kSamples> buffer{};
+    size_t used = 0;
+
+    void Run(const float *samples, size_t count, const typename Detector::Weights &weights,
+             float margin, float &score) noexcept EAR_TUNER_NONBLOCKING
+    {
+        for (size_t i = 0; i < count; ++i) {
+            if constexpr (Lite) {
+                SpeechFrame::Features features;
+                if (detector.PushLite(samples[i], features)) {
+                    score = detector.Score(features, weights);
+                    control.Advance(score - margin);
+                }
+            } else {
+                buffer[used++] = samples[i];
+                if (used == buffer.size()) {
+                    score = detector.Score(detector.Process(buffer.data()), weights);
+                    control.Advance(score);
+                    used = 0;
+                }
+            }
+        }
+    }
+};
+
+template <typename Detector, bool Lite, size_t Hits, size_t Window>
+Timing Embedded()
+{
+    const auto weights = ReadWeights<typename Detector::Weights>();
+    DetectorStream<Detector, Lite, Hits, Window> stream;
+    std::array<float, 1> margin{};
+    if (Lite && !Read(&margin, 1)) {
+        throw std::runtime_error("missing detector score margin");
+    }
+    constexpr size_t block = 16;
+    std::array<float, SpeechFeatures::kSamples> input;
+    static_assert(input.size() % block == 0);
+    std::array<float, input.size() / block + 3> output{};
+    Timing timing;
+    while (Read(&input, 1)) {
+        output[1] = stream.control.Amount();
+        output[2] = sizeof(stream);
+        for (size_t i = 0; i < input.size(); i += block) {
+            const auto start = Clock::now();
+            stream.Run(input.data() + i, block, weights, margin[0], output[0]);
+            const auto elapsed = Clock::now() - start;
+            output[3 + i / block] = std::chrono::duration<float, std::nano>(elapsed).count();
+            timing.elapsed += elapsed;
+        }
+        Write(&output, 1);
+        ++timing.frames;
+    }
+    return timing;
+}
+
 Timing Dialogue()
 {
     const auto weights = ReadWeights();
@@ -282,7 +342,7 @@ Timing Dialogue()
     EarTunerProcessor adaptive(EarTunerProcessor::BlockMode::Scalar);
     fixed.Configure(mode, 2, mode, 2, rate);
     SpeechFeatures detector;
-    VoiceControl control;
+    VoiceControl<> control;
     std::array<std::array<float, 2>, hop> input;
     std::array<float, hop> mono;
     std::array<float, 4 * hop + 1 + SpeechFeatures::Row{}.size()> output;
@@ -377,6 +437,12 @@ int main(int argc, char **argv)
         Timing timing;
         if (argc == 2 && std::string(argv[1]) == "speech") {
             timing = Speech();
+        } else if (argc == 2 && std::string(argv[1]) == "embedded") {
+            timing = Embedded<SpeechFeatures, false, 4, 6>();
+        } else if (argc == 2 && std::string(argv[1]) == "embedded-lite") {
+            timing = Embedded<SpeechFeatures, true, 2, 3>();
+        } else if (argc == 2 && std::string(argv[1]) == "embedded-gru") {
+            timing = Embedded<SpeechGru, true, 1, 1>();
         } else if (argc == 2 && std::string(argv[1]) == "dialogue") {
             timing = Dialogue();
         } else if (argc == 4 && std::string(argv[1]) == "playback") {
@@ -416,7 +482,9 @@ int main(int argc, char **argv)
             }
         } else {
             throw std::runtime_error(
-                "usage: dsp_lab speech | dialogue | playback RATE BLOCK | "
+                "usage: dsp_lab speech | dialogue | embedded | embedded-lite | embedded-gru | "
+                "playback RATE BLOCK "
+                "| "
                 "spatial RATE BLOCK fixed|bound VALUE | "
                 "peaks RATE BLOCK direct|quiet sample|lookahead|adaptive|adaptive20");
         }

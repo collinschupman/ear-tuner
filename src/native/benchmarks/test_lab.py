@@ -8,17 +8,110 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
+import confirmation_lab
 import dialogue_lab
+import embedded_lab
+import gru_lab
 import numpy as np
 import peak_lab
 import spatial_lab
 import speech_lab
+import temporal_lab
 from lab_common import native
 
 PROBE = Path(os.environ.get("EAR_TUNER_LAB", "native/build-current/dsp_lab"))
 
 
 class OfflineLabTests(unittest.TestCase):
+    def test_native_gru_matches_separate_input_and_recurrent_gates(self):
+        rng = np.random.default_rng(47)
+        model = {
+            "mean": rng.normal(size=12),
+            "scale": rng.uniform(0.5, 2, 12),
+            "0.weight_ih_l0": rng.normal(0, 0.1, (24, 12)),
+            "0.weight_hh_l0": rng.normal(0, 0.3, (24, 8)),
+            "0.bias_ih_l0": rng.normal(size=24),
+            "0.bias_hh_l0": rng.normal(size=24),
+            "1.weight": rng.normal(size=(1, 8)),
+            "1.bias": rng.normal(size=1),
+        }
+        mono = rng.normal(0, 0.05, speech_lab.RATE).astype(np.float32)
+        mono[: dialogue_lab.HOP] = 0
+        rows = dialogue_lab.process(
+            PROBE, np.column_stack((mono, mono)), np.zeros(speech_lab.PARAMETERS)
+        ).rows
+        x = temporal_lab.features(rows, False, True)
+        inputs = (x - model["mean"]) / model["scale"]
+        state = np.zeros(8)
+        scores = []
+        for frame in inputs:
+            a = model["0.weight_ih_l0"] @ frame + model["0.bias_ih_l0"]
+            b = model["0.weight_hh_l0"] @ state + model["0.bias_hh_l0"]
+            reset, update = np.split(1 / (1 + np.exp(-(a + b)[:16])), 2)
+            new = np.tanh(a[16:] + reset * b[16:])
+            state = update * state + (1 - update) * new
+            scores.append((model["1.weight"] @ state + model["1.bias"]).item())
+        margin = np.median(scores)
+        result = gru_lab.stream(PROBE, mono, gru_lab.pack(model), margin)
+        np.testing.assert_allclose(result[:, 0], scores, atol=1e-5)
+        np.testing.assert_array_equal(
+            result[:, 1], embedded_lab.gate(np.array(scores) - margin, 1, 1)
+        )
+
+    def test_band_contrast_has_no_future_pitch_or_cross_clip_dependency(self):
+        rows = np.random.default_rng(3).normal(size=(2, 50, 14)).astype(np.float32)
+        rows[..., 1:8] = -4
+        rows[0, 12:, 2] = -1
+        x = temporal_lab.features(rows, True, True)
+        self.assertGreater(x[0, 12, -6], x[0, 11, -6])
+        self.assertLess(x[0, -1, -6], x[0, 12, -6])
+        rows[..., 11] = 12
+        for i in range(2):
+            np.testing.assert_array_equal(
+                x[i, :25], temporal_lab.features(rows[i, :25], True, True)
+            )
+
+    def test_confirmation_is_causal_and_preserves_two_vote_control(self):
+        scores = np.random.default_rng(5).normal(size=100).astype(np.float32)
+        rules = confirmation_lab.evidence(scores)
+        prefix = confirmation_lab.evidence(scores[:47])
+        for key, values in rules.items():
+            np.testing.assert_array_equal(values[:47], prefix[key])
+        np.testing.assert_array_equal(
+            embedded_lab.gate(rules["two_votes"] - 0.6, 1, 1),
+            embedded_lab.gate(scores - 0.6, 2, 3),
+        )
+        impulse = confirmation_lab.evidence(np.array([20, 4, -20], np.float32))
+        np.testing.assert_array_equal(impulse["leaky"], [0, 2, -1])
+        self.assertLess(impulse["two_best_mean"][0], 0)
+
+    def test_streaming_scores_and_control_match_continuous_reference(self):
+        rng = np.random.default_rng(171)
+        weights = rng.normal(0, 0.1, speech_lab.PARAMETERS).astype(np.float32)
+        mono = rng.normal(0, 0.05, 2 * speech_lab.RATE).astype(np.float32)
+        mono[: dialogue_lab.HOP] = 0
+        reference = dialogue_lab.process(PROBE, np.column_stack((mono, mono)), weights)
+        full = embedded_lab.stream(PROBE, mono, weights, False)
+        lite = embedded_lab.stream(PROBE, mono, weights, True)
+        np.testing.assert_array_equal(full[:, 0], reference.rows[:, -1])
+        np.testing.assert_array_equal(full[:, 1], reference.amount)
+        rows = reference.rows.copy()
+        rows[:, speech_lab.FEATURES.index("periodicity")] = 0
+        np.testing.assert_allclose(
+            lite[:, 0], speech_lab.score(rows, weights), atol=1e-4
+        )
+        np.testing.assert_array_equal(lite[:, 1], embedded_lab.gate(lite[:, 0], 2, 3))
+        self.assertLessEqual(lite[0, 2] + weights.nbytes, 4096)
+
+    def test_fast_confirmation_uses_only_completed_hops(self):
+        scores = np.full(25, -1.0)
+        scores[[0, 2]] = 1.0
+        amount = embedded_lab.gate(scores, 2, 3)
+        np.testing.assert_array_equal(amount[:3], 0)
+        np.testing.assert_array_equal(amount[3:13], 1)
+        self.assertEqual(amount[13], 0.875)
+        self.assertEqual(amount[20], 0)
+
     def test_quiet_strong_reference_and_bounded_gain(self):
         results = {(r["policy"], r["setting"]): r for r in spatial_lab.stress(PROBE)}
         ref = results["fixed", 0]

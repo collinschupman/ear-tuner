@@ -17,6 +17,8 @@ soundtrack. These experiments ask what we can do within that constraint.
 - [Speech detection](#is-someone-speaking) and
   [dialogue](#does-detection-help-dialogue): Does detecting speech make it
   easier to understand?
+- [Embedded speech detection](#embedded-speech-detection): Can we reduce
+  callback work and open earlier?
 - [Peaks and recovery](#what-happens-between-samples): Can we catch an impact
   without keeping the next quiet sound turned down?
 - [Performance](#why-vectorize-bands-instead-of-samples): How much time does
@@ -325,10 +327,9 @@ release counts as coverage, not necessarily audible benefit.
 **Offline check:** the native gate test with a synthetic tone and hand-set
 voice-band weights measured 80 ms (four completed hops) and 60% coverage (six of
 ten hops). This checks timing, not trained-model performance. The local DSP
-checkout had a probe and lab environment but neither `dev-clean.tar.gz` nor
-`continuous-model.json`. The prior 210 ms reader median and 5/131 misses cannot
-recover early coverage or pre-open counts; no new corpus estimates are
-available.
+checkout initially lacked the archive and model. The
+[embedded study](#embedded-speech-detection) below reproduces the baseline model
+hash and measures early coverage directly.
 
 With the lab environment active and `probe` set as below, run the timing tests
 without recordings. To rescore the frozen evaluation, supply the two existing
@@ -341,7 +342,225 @@ python "$tools/dialogue_lab.py" "$probe" "$corpus" native/build-current/onsets \
   --model "$model" --split test
 ```
 
-### Did speech get clearer?
+## Embedded speech detection
+
+**Research only.** The 657-parameter network was not the expensive part. Every
+20 ms the reference pitch feature correlates 16,200 sample pairs over 81 lags.
+[Lite](../src/native/benchmarks/speech_features.h) removes this feature and
+accumulates the other statistics as samples arrive, without buffering a frame.
+It retrains with zero in the periodicity slot at every lag, including
+calibration and negative examples. This keeps the weight layout fixed. Model
+metadata distinguishes the two inputs.
+
+### Callback cost
+
+The [C++ probe](../src/native/benchmarks/dsp_lab.cpp) consumes 16 mono samples
+at 16 kHz per simulated callback. Every twentieth call also finishes the
+features, scores the network and updates the gate. No lookahead. Measured on
+Apple M1 Pro, Release arm64, 2,160,000 calls per model including 108,000
+decision calls. Wall time includes timer overhead; no I/O, stereo downmix,
+resampling, playback DSP or scheduling of a real audio device inside the timer.
+
+| Native path          | Stream state | Mean total per 20 ms | Decision call p99 |  Max call |
+| -------------------- | -----------: | -------------------: | ----------------: | --------: |
+| Original, 4/6        |      1,872 B |             12.99 µs |          20.46 µs | 100.71 µs |
+| Lite, calibrated 2/3 |        600 B |              2.22 µs |           0.42 µs |  52.92 µs |
+
+Both use 2,628 B of read-only float weights in addition to stream state. These
+sizes exclude stack, audio buffers, threshold, library and program code. Timing
+is one run, not a worst-case bound. Neither path exceeded 1 ms in this run;
+earlier exploratory runs saw outliers over 1 ms on both. The kernel compiled
+without exceptions or RTTI on arm64, but still uses floating point, square root
+and eight logs per decision. Measure cycle counts, stack high-water mark and
+math library cost on the target MCU before claiming a hard deadline.
+RealtimeSanitizer checks do not prove one.
+
+### Does cheaper detection open earlier?
+
+No, not by itself. With the same 4-of-6 confirmation rule, Lite opened later.
+Requiring 2 of 3 scores can open after 40 ms instead of 80 ms, but also lets
+more false triggers through. A development-only sweep picked the first extra
+score threshold (0.1 increments from zero) meeting ≤1% active time and ≤1.5
+openings/min on six background minutes. The resulting +0.6 threshold **missed
+the openings target on evaluation**. This is exploratory: the evaluation split
+was previously inspected, not a new blind test.
+
+| Model / confirmation | Closed starts | Within 100 ms | Misses |   Median / p90 | False opens/min | Background active |
+| -------------------- | ------------: | ------------: | -----: | -------------: | --------------: | ----------------: |
+| Original 4/6         |           128 |            16 |      5 | 220 / 1,076 ms |            1.17 |             0.81% |
+| Original 2/3         |           120 |            54 |      0 |   130 / 540 ms |            5.33 |             3.49% |
+| Lite 4/6             |           129 |            18 |      5 | 240 / 1,134 ms |            0.89 |             0.57% |
+| Lite 2/3             |           122 |            45 |      2 |   140 / 620 ms |            4.78 |             3.01% |
+| Lite 2/3 +0.6        |           129 |            33 |      2 |   200 / 848 ms |            1.61 |             0.98% |
+
+Same 131 utterances from 18 held-out readers and 18 paired background minutes as
+above. Exclude already-open starts from deadlines, and misses from percentiles.
+These pooled delays measure control coverage, not audible gain or processing
+time. Mean first-200-ms active coverage rose from 18.86% to 23.15% with
+calibrated Lite. Score replay keeps hold and fade fixed and checks both timed
+policies against native decisions for every hop. Other policies are replay only.
+A useful next test is training specifically on speech onsets and hard negatives,
+then validating on unseen game mixes.
+
+With the [lab setup](#reproduce-the-studies) and both verified datasets:
+
+```bash
+python "$tools/embedded_lab.py" "$probe" tmp/dev-clean.tar.gz native/build-current/embedded \
+  --train tmp/mini_speech_commands.zip
+```
+
+Omit `--train` to reuse both JSON models in that output directory.
+`embedded.csv` records results and the margin. The original model matched the
+documented SHA-256; Lite:
+`d6c4ac9592c01207288cd1c48d77f521dde44fa5ea2850eef413fdc8d9e6a7c1`.
+
+### Can a running score replace votes?
+
+The [confirmation study](../src/native/benchmarks/confirmation_lab.py) replays
+the same native Lite scores in Python. It compares two of three votes, one
+high-confidence vote, the mean of the best two scores in three frames, a strong
+single score or two votes, and a running score. Each uses the same development
+budgets, next-hop timing, hold and fade as above. No retraining.
+
+The running score starts at −4. Every 20 ms average the previous state with the
+new logit clipped to [−4, 4]. Confirm at 0.3 or above. This adds one float of
+history and needs no sigmoid. It is the only alternative here to stay below 1%
+background activation in both evaluation mixes.
+
+| Mix / method             | Median onset | Within 100 ms | Active speech recall | False opens/min | Misses |
+| ------------------------ | -----------: | ------------: | -------------------: | --------------: | -----: |
+| Original / two votes     |       200 ms |        33/129 |                63.0% |            1.61 |      2 |
+| Original / running score |       160 ms |        38/129 |                67.3% |            1.28 |      2 |
+| Repeat / two votes       |       240 ms |        31/124 |                63.6% |            1.50 |      0 |
+| Repeat / running score   |       200 ms |        34/124 |                68.3% |            1.61 |      1 |
+
+The repeat changes seeds from 8100 to 9100 for gaps and synthetic backgrounds,
+not the speakers. Thresholds stay frozen. The faster median repeated, but the
+false-trigger improvement did not. This is not a target-device benchmark or
+independent real-game validation. With the Lite model from above:
+
+```bash
+python "$tools/confirmation_lab.py" "$probe" tmp/dev-clean.tar.gz native/build-current/embedded
+```
+
+See `confirmation-{development,test,repeat}.csv` for all five methods. The next
+experiment draws on
+[learned recurrent smoothing](https://research.google/pubs/recurrent-neural-networks-for-voice-activity-detection/)
+and [per-channel energy normalization](https://arxiv.org/abs/1607.05666). The
+latter was studied for keyword spotting, not game dialogue detection.
+
+### Can a small network learn when to listen?
+
+The [temporal study](../src/native/benchmarks/temporal_lab.py) trains four
+models with three initializations each (41–43), using the same clips, labels,
+backgrounds and reader splits as Lite. No pitch feature. A 16-unit feedforward
+network (MLP) sees the current frame and two earlier frames. An eight-unit gated
+recurrent unit (GRU) sees only the current frame and its previous state. Both
+train for 20 epochs on one-second sequences with class-weighted loss; evaluation
+carries state across each minute. This PyTorch MLP is a matched control, not the
+frozen scikit-learn Lite model.
+
+The contrast variants append seven features: for each band's share of total
+power, take `sqrt(1 + share / (average + 1e-5)) - 1`. Initialize the average
+with the first frame, then update 5% toward each new observation. This is
+inspired by PCEN but uses relative rather than absolute band power.
+
+All models use the development-only 1% raw frame threshold. The running score
+uses the confirmation budgets above. A follow-up halves those budgets to 0.5%
+and 0.75 openings/min on development and also tries thresholding the GRU score
+directly. Direct still has the same next-hop timing, hold and fade. The
+following are means across seeds on the original 131-utterance mix.
+
+| Model / control          | Parameters | Median onset | First 200 ms covered | Speech recall | False opens/min |
+| ------------------------ | ---------: | -----------: | -------------------: | ------------: | --------------: |
+| MLP / running            |        609 |       220 ms |                22.2% |         57.3% |            1.13 |
+| MLP + contrast / running |        945 |       233 ms |                22.8% |         63.2% |            1.41 |
+| GRU / running            |        537 |       160 ms |                31.5% |         86.3% |            1.89 |
+| GRU + contrast / running |        705 |       173 ms |                31.2% |         85.8% |            2.28 |
+| GRU / strict running     |        537 |       180 ms |                25.9% |         82.6% |            1.04 |
+| GRU / strict direct      |        537 |       173 ms |                29.2% |         82.4% |            1.13 |
+
+**Follow up on the plain GRU, not contrast.** Strict direct covered 81.8% of
+active frames on the repeat mix with 1.22 false openings/min and 200 ms mean
+median delay. The frozen Lite running score covered 68.3% with 1.61 openings/min
+and a 200 ms median. The gain is mainly sustained coverage, not faster onset:
+strict direct covered only 25.8% of early active frames on repeat, versus Lite's
+26.7%. This is not a speech intelligibility test.
+
+The repeated mix reuses readers, and follow-ups were chosen after seeing the
+first results; validate independently before selecting a model.
+
+With the existing lab environment and verified archives, install PyTorch only
+for this optional training run:
+
+```bash
+python -m pip install torch==2.8.0
+python "$tools/temporal_lab.py" "$probe" tmp/dev-clean.tar.gz tmp/mini_speech_commands.zip native/build-current/embedded
+```
+
+Outputs are `temporal-test.csv`, `temporal-repeat.csv` and per-seed `.npz` files
+with normalization, network parameters and decision thresholds.
+
+### Native GRU callback cost
+
+The [C++17 GRU](../src/native/benchmarks/speech_features.h) shares Lite's
+streaming features but replaces its lag history with eight floats (32 B). The
+exporter folds normalization into the input weights and biases. The fixed-size
+kernel evaluates 16 sigmoids and eight tanh functions per hop. Timing includes
+feature extraction, inference and strict direct control. Lite uses its native
+calibrated 2/3 gate, not the Python running score.
+
+On the same M1 Pro Release arm64 setup as above, both mixes and their
+speech-free pairs gave 4,320,000 simulated 1 ms calls per row. The
+[verification driver](../src/native/benchmarks/gru_lab.py) alternates model
+order by reader. Python, PyTorch and transport are outside the callback timer.
+
+| Path   | Weights | Stream state | Mean total per 20 ms | Decision p99 |     Max call | Over 1 ms |
+| ------ | ------: | -----------: | -------------------: | -----------: | -----------: | --------: |
+| Lite   | 2,628 B |        600 B |              2.22 µs |     0.458 µs |    49.083 µs |         0 |
+| GRU 41 | 2,148 B |        248 B |              2.37 µs |     0.583 µs |   235.500 µs |         0 |
+| GRU 42 | 2,148 B |        248 B |              2.41 µs |     0.625 µs | 1,105.417 µs |         1 |
+| GRU 43 | 2,148 B |        248 B |              2.37 µs |     0.583 µs |   334.083 µs |         0 |
+
+Across 648,000 GRU decisions the maximum absolute logit difference from PyTorch
+was below 0.000029. All threshold decisions and next-hop control amounts matched
+exactly. The GRU used 832 fewer bytes for weights plus stream state at about 7%
+more average work. The separate margin, stack, code and external buffers are
+excluded. One observed wall-time overrun precludes claiming a guaranteed
+deadline; its cause is unknown. Measure on the intended embedded CPU with its
+own math library and scheduling load. Faster execution does not shorten the
+speech evidence needed to open the gate.
+
+With the frozen Lite and GRU exports above, reproduce `native-gru.csv` without
+retraining:
+
+```bash
+python "$tools/gru_lab.py" "$probe" tmp/dev-clean.tar.gz native/build-current/embedded
+```
+
+#### Did the same sound cause the spike?
+
+I replayed one minute of generated music and effects (`soundtrack`, combined,
+seed 8100, 16 kHz, float32 stereo averaged to mono) 40 times each through GRU 42
+and Lite. Scores and control were identical across repetitions of each model. Of
+2.4 million callbacks per model, 120,000 ran the network.
+
+| Path   | Ordinary median | Decision median | Decision p99 | Max ordinary | Max decision |
+| ------ | --------------: | --------------: | -----------: | -----------: | -----------: |
+| Lite   |        0.084 µs |        0.250 µs |     0.458 µs |   122.916 µs |    55.542 µs |
+| GRU 42 |        0.084 µs |        0.375 µs |     0.542 µs |    50.125 µs |    49.458 µs |
+
+Neither path exceeded 1 ms in this follow-up. The slowest GRU call didn't run
+inference, and the median at that same sample position was 0.084 µs. That is
+consistent with scheduling noise, but the steady clock measures elapsed time,
+not CPU cycles. This was a separate input, not a replay of the original overrun.
+The original maximum still stands.
+
+The next onset tests are shorter frames and training that gives more weight to
+speech beginnings. Compare at matched false-trigger rates: a faster callback
+alone won't catch more first syllables.
+
+## Did speech get clearer?
 
 We compared each ear against time-aligned clean narration using
 [STOI](https://doi.org/10.1109/TASL.2011.2114881) and

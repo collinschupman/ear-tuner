@@ -30,12 +30,14 @@ SPEAKERS = {
 }
 
 
-def load_model(path: Path) -> tuple[np.ndarray, float]:
+def load_model(path: Path, *, lite: bool = False) -> tuple[np.ndarray, float]:
     spec = json.loads(path.read_text())
     expected = dict(
         rate=RATE,
         frame_samples=HOP,
-        features=list(speech.FEATURES),
+        features=[
+            "zero" if lite and f == "periodicity" else f for f in speech.FEATURES
+        ],
         lags=list(speech.LAGS),
         hidden_relu=speech.HIDDEN,
         dataset_sha256=speech.ARCHIVE_SHA256,
@@ -269,9 +271,11 @@ def streams(
     return speech.Examples(np.stack(rows), np.stack(labels), np.asarray(levels), 0.0)
 
 
-def train_continuous(
-    probe: Path, commands: Path, clips: dict[str, np.ndarray], out: Path
-) -> tuple[np.ndarray, float]:
+def training_examples(
+    probe: Path,
+    commands: Path,
+    clips: dict[str, np.ndarray],
+) -> tuple[speech.Examples, speech.Examples, speech.Examples, np.ndarray]:
     empty = np.zeros(speech.PARAMETERS, np.float32)
     with speech.commands(commands) as archive:
         short = speech.collect(
@@ -281,12 +285,32 @@ def train_continuous(
     long = streams(probe, clips, TRAIN_SPEAKERS * 6, 6100)
     dev = streams(probe, clips, SPEAKERS["development"], 7100)
     negatives, _ = speech.infer(probe, speech.distractors(3000, 64), empty)
+    return short, long, dev, negatives
+
+
+def train_continuous(
+    probe: Path,
+    commands: Path,
+    clips: dict[str, np.ndarray],
+    out: Path,
+    *,
+    lite: bool = False,
+) -> tuple[np.ndarray, float]:
+    short, long, dev, negatives = training_examples(probe, commands, clips)
+    if lite:
+        negatives = negatives.copy()
+        for rows in (short.rows, long.rows, dev.rows, negatives):
+            rows[..., speech.FEATURES.index("periodicity")] = 0
     weights, baseline = speech.train([short, long], dev, negatives, FRAME_BUDGET)
     spec = speech.model_spec(weights, baseline)
+    if lite:
+        spec["features"] = [
+            "zero" if f == "periodicity" else f for f in speech.FEATURES
+        ]
     spec.update(librispeech_sha256=LIBRISPEECH_SHA256, frame_budget=FRAME_BUDGET)
-    path = out / "continuous-model.json"
+    path = out / ("lite-model.json" if lite else "continuous-model.json")
     path.write_text(json.dumps(spec, indent=2, allow_nan=False) + "\n")
-    return load_model(path)
+    return load_model(path, lite=lite)
 
 
 def measure(
